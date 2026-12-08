@@ -99,6 +99,25 @@ export function MushafPageView({ page }: { page: number }) {
     };
   }, [layout, qi]);
 
+  /**
+   * The verified break data puts a partial page's blank rows first (pages 1, 2
+   * and 187): the content would sit at the bottom with a huge empty top. A
+   * printed mushaf starts the content at the top and leaves the blanks at the
+   * bottom, so leading blank rows are rotated to the end for rendering only.
+   * The data itself is untouched.
+   */
+  const rows = useMemo(() => {
+    if (!layout) return [];
+    const all = layout.lines.map((line, index) => ({
+      index,
+      line,
+      special: layout.specials[index + 1],
+    }));
+    const firstContent = all.findIndex((row) => row.line.length > 0 || row.special);
+    if (firstContent <= 0) return all;
+    return [...all.slice(firstContent), ...all.slice(0, firstContent)];
+  }, [layout]);
+
   const targetAyah = Number.parseInt(searchParams.get('ayah') ?? '', 10);
   useEffect(() => {
     if (!layout || !Number.isFinite(targetAyah) || targetAyah <= 0) return;
@@ -113,7 +132,7 @@ export function MushafPageView({ page }: { page: number }) {
   /**
    * A printed mushaf justifies nearly every line, but the final line of a surah
    * is centred. The break data does not label those lines, so they are detected
-   * from the rendered width: a line whose fragments cover less than ~62% of the
+   * from the rendered width: a line whose words cover less than ~62% of the
    * column would otherwise be stretched into visibly wrong gaps. This only
    * changes spacing, never the font size or the line breaks.
    */
@@ -127,9 +146,17 @@ export function MushafPageView({ page }: { page: number }) {
         if (!(line instanceof HTMLElement)) continue;
         const available = line.clientWidth;
         if (available <= 0) continue;
+        // The fragments lay out no box (`display: contents`), so measure the
+        // rendered flex items — words, rosettes, bookmark icons — plus the
+        // minimum word gaps between them.
+        const items = line.querySelectorAll('.mushaf-word, .ayah-marker, .mushaf-bookmark');
         let natural = 0;
-        for (const child of Array.from(line.children)) {
-          if (child instanceof HTMLElement) natural += child.getBoundingClientRect().width;
+        items.forEach((item) => {
+          natural += item.getBoundingClientRect().width;
+        });
+        if (items.length > 1) {
+          const gap = Number.parseFloat(getComputedStyle(line).columnGap) || 0;
+          natural += gap * (items.length - 1);
         }
         line.classList.toggle(
           'mushaf-line--centered',
@@ -151,11 +178,11 @@ export function MushafPageView({ page }: { page: number }) {
   }, [layout, page]);
 
   /**
-   * Flattens the verified run list into ayah fragments. Each fragment keeps its
-   * words and its ayah rosette together, so justification distributes space
-   * between ayahs (as on a printed page) instead of tearing the rosette away
-   * from the word it belongs to. The line break comes from
-   * `mushaf-layout.json`, never from CSS wrapping.
+   * Flattens the verified run list into ayah fragments. The fragments lay out
+   * no box (`display: contents` in CSS), so each word and its ayah rosette
+   * become direct flex items of the line and justification spreads evenly
+   * across every word gap. The line break comes from `mushaf-layout.json`,
+   * never from CSS wrapping.
    */
   const renderLineFragments = (line: MushafLineEntry[]): ReactNode[] => {
     const nodes: ReactNode[] = [];
@@ -175,7 +202,10 @@ export function MushafPageView({ page }: { page: number }) {
           data-bookmarked={bookmarked ? 'true' : undefined}
         >
           {words.map((word, index) => (
-            <span key={index} className="mushaf-word">
+            <span
+              key={index}
+              className={cn('mushaf-word', bookmarked && 'mushaf-word--bookmarked')}
+            >
               {word}
             </span>
           ))}
@@ -287,13 +317,14 @@ export function MushafPageView({ page }: { page: number }) {
             </div>
 
             <div ref={linesRef} className="mushaf-lines quran-text quran-text--mushaf">
-              {layout.lines.map((line, index) => {
-                const special = layout.specials[index + 1];
+              {rows.map((row) => {
+                const special = row.special;
+                const line = row.line;
                 if (special?.kind === 'surah') {
                   const name = qi.getSurahName(special.surah);
                   return (
                     <div
-                      key={index}
+                      key={row.index}
                       className="mushaf-line mushaf-line--special"
                       role="separator"
                       aria-label={`سورة ${name}`}
@@ -312,7 +343,7 @@ export function MushafPageView({ page }: { page: number }) {
                 }
                 if (special?.kind === 'basmalah') {
                   return (
-                    <div key={index} className="mushaf-line mushaf-line--special">
+                    <div key={row.index} className="mushaf-line mushaf-line--special">
                       <span className="mushaf-basmalah" aria-label="البسملة">
                         {basmalah}
                       </span>
@@ -320,10 +351,10 @@ export function MushafPageView({ page }: { page: number }) {
                   );
                 }
                 if (line.length === 0) {
-                  return <div key={index} className="mushaf-line mushaf-line--empty" aria-hidden />;
+                  return <div key={row.index} className="mushaf-line mushaf-line--empty" aria-hidden />;
                 }
                 return (
-                  <div key={index} className="mushaf-line mushaf-line--words">
+                  <div key={row.index} className="mushaf-line mushaf-line--words">
                     {renderLineFragments(line)}
                   </div>
                 );

@@ -281,11 +281,15 @@
   /* -------------------------------------------------------------------------
      Mushaf page
      A fixed 17:24 portrait sheet. The verified 15-line break list is rendered
-     as a 15-row grid; each row is a nowrap flex line whose words keep their
-     natural width and are separated by `space-between`, which reproduces the
-     hand-set justification of a printed Madinah page without ever wrapping or
-     re-flowing the text. Font size is container-relative and calibrated to the
-     longest line in the whole book (page 578, ~28.2em), so no page can overflow.
+     as a 15-row grid; each row is a nowrap flex line. The words themselves
+     (plus the ayah rosette) are the flex items — the ayah fragment wrappers
+     use `display: contents` — so `space-between` spreads the slack evenly
+     across every word gap, like the hand-set justification of a printed
+     Madinah page, without ever wrapping or re-flowing the text. Lines whose
+     words cover less than ~62% of the row are centred instead (see
+     `.mushaf-line--centered`). Font size is container-relative and calibrated
+     to the longest line in the whole book (page 578, ~28.2em), so no page can
+     overflow.
      ------------------------------------------------------------------------- */
   .mushaf-frame {
     width: 100%;
@@ -414,8 +418,28 @@
     justify-content: center;
   }
 
+  /* Short lines (a surah's final line, Al-Fatiha) are centred, as on a
+     printed page. Toggled by MushafPageView from the rendered line width. */
+  .mushaf-line--centered {
+    justify-content: center;
+  }
+
+  /* A word line keeps a minimum gap between words; `space-between` adds the
+     justification slack on top of it, and centred lines rely on it alone. */
+  .mushaf-line--words {
+    column-gap: 0.3em;
+  }
+
   .mushaf-line--empty {
     /* A genuine blank line in the printed page keeps its full row height. */
+  }
+
+  /* Fragments stay in the DOM (ayah anchor id, data-ayah) but lay out no box:
+     their words and the ayah rosette become the line's direct flex items, so
+     justification spreads evenly across every word gap instead of tearing
+     whole ayahs to opposite edges of the line. */
+  .mushaf-fragment {
+    display: contents;
   }
 
   .mushaf-word {
