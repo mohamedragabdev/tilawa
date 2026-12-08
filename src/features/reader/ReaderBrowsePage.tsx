@@ -263,6 +263,9 @@ function BookmarksTab() {
               <p className="text-xs text-muted">
                 صفحة {toArabicDigits(bookmark.page)} · {formatDate(bookmark.createdAt)}
               </p>
+              {bookmark.note ? (
+                <p className="mt-1 line-clamp-2 text-xs leading-5 text-ink-soft">{bookmark.note}</p>
+              ) : null}
             </div>
             <Link
               to={`/read/surah/${bookmark.surah}?ayah=${bookmark.ayah}`}

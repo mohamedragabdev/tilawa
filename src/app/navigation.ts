@@ -4,6 +4,7 @@ import {
   ChartNoAxesColumn,
   DatabaseBackup,
   GraduationCap,
+  Headphones,
   LayoutDashboard,
   LibraryBig,
   Mic,
@@ -52,6 +53,14 @@ export const NAV_ITEMS: NavItem[] = [
     short: 'اختبار',
     icon: GraduationCap,
     description: 'اختبر حفظك لمقطع وتلقَّ تقريرًا مفصّلًا',
+    primary: true,
+  },
+  {
+    to: '/listen',
+    label: 'الاستماع',
+    short: 'استماع',
+    icon: Headphones,
+    description: 'استمع لتلاوات القرّاء ونزّلها للاستماع دون اتصال',
     primary: true,
   },
   {

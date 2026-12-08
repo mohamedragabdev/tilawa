@@ -53,6 +53,17 @@ export async function toggleBookmark(input: {
   });
 }
 
+export async function setBookmarkNote(input: {
+  surah: number;
+  ayah: number;
+  note: string | null;
+}): Promise<void> {
+  const existing = await findBookmark(input.surah, input.ayah);
+  if (!existing) return;
+  const note = input.note?.trim() ? input.note.trim() : null;
+  await db.bookmarks.put({ ...existing, note });
+}
+
 export async function deleteBookmark(id: string): Promise<void> {
   await db.bookmarks.delete(id);
 }

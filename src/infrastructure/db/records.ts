@@ -135,8 +135,37 @@ export const memorizationTestSchema = z.object({
   mistakes: z.array(recitationMistakeSchema),
   createdAt: isoDateString,
   trackId: z.string().nullable(),
+  // Added after the first release. Defaults keep old records and old backups readable.
+  correct: nonNegativeInt.default(0),
+  incorrect: nonNegativeInt.default(0),
+  missing: nonNegativeInt.default(0),
+  repeated: nonNegativeInt.default(0),
+  uncertain: nonNegativeInt.default(0),
+  unsupported: nonNegativeInt.default(0),
+  hardFail: z.boolean().default(false),
+  scoringVersion: z.number().int().min(1).default(1),
 });
 export type MemorizationTestRecord = z.infer<typeof memorizationTestSchema>;
+
+export const audioTimingSchema = z.object({
+  ayah: ayahNumber,
+  startMs: nonNegativeInt,
+  endMs: nonNegativeInt,
+});
+
+export const audioDownloadSchema = z.object({
+  id: z.string().min(1),
+  recitationCode: z.string().min(1),
+  reciterName: z.string().min(1),
+  surah: surahNumber,
+  quality: z.enum(['original', 'mp3_64', 'opus_48']),
+  bytes: nonNegativeInt,
+  sha256: z.string().nullable(),
+  // Stored with the download so per-ayah playback works fully offline.
+  timings: z.array(audioTimingSchema).optional().default([]),
+  createdAt: isoDateString,
+});
+export type AudioDownloadRecord = z.infer<typeof audioDownloadSchema>;
 
 export const hifzTrackSchema = z.object({
   id: z.string().min(1),

@@ -41,8 +41,12 @@ export default function AboutPage() {
                   في الكاش بعد أول تجهيز.
                 </li>
                 <li>
-                  • <strong className="text-ink">لا تسجيل صوتي:</strong> يمرّ الصوت من الميكروفون إلى
-                  المحرّك مباشرة ولا يُحفظ في أي مكان.
+                  • <strong className="text-ink">لا تسجيل للميكروفون:</strong> يمرّ صوت الميكروفون
+                  إلى المحرّك مباشرة ولا يُحفظ في أي مكان.
+                </li>
+                <li>
+                  • <strong className="text-ink">تنزيلاتك بيدك:</strong> التلاوات التي تنزّلها تُخزَّن
+                  محليًا وتُحذف من صفحة الاستماع، ولا تدخل النسخة الاحتياطية.
                 </li>
               </ul>
             </div>
@@ -105,9 +109,10 @@ export default function AboutPage() {
               <ShieldCheck className="size-4 text-success" /> الخصوصية
             </h2>
             <p className="mt-2 text-xs leading-6 text-muted">
-              لا يجمع التطبيق أي بيانات شخصية. تُخزَّن محفوظاتك وخططك وإحصاءاتك محليًا فقط. لا تُرسل
-              الأصوات أو النصوص إلى أي خدمة خارجية. حذف بيانات المتصفح يمحو كل شيء، لذا استخدم النسخ
-              الاحتياطي.
+              لا يجمع التطبيق أي بيانات شخصية ولا تحليلات. تُخزَّن محفوظاتك وخططك وإحصاءاتك محليًا فقط،
+              ولا يُرسَل صوت الميكروفون إلى أي خدمة خارجية. عند طلب التفسير أو التلاوات تُرسَل أرقام
+              السورة والآية فقط إلى مصدرها المعلن. التلاوات المنزّلة تبقى على جهازك ويمكن حذفها، ولا
+              تدخل النسخة الاحتياطية. حذف بيانات المتصفح يمحو كل شيء، لذا استخدم النسخ الاحتياطي.
             </p>
             <Link to="/backup" className="mt-3 inline-flex text-xs font-medium text-brand">
               إدارة النسخ الاحتياطي ←
@@ -120,11 +125,16 @@ export default function AboutPage() {
             </h2>
             <ul className="mt-2 space-y-1.5 text-xs leading-6 text-muted">
               <li>• نصّ المصحف وفهرس الكلمات: بيانات مرجع Tilawa ref-v3.</li>
-              <li>• صفحات وأجزاء وأحزاب: Quran.com API v4.</li>
+              <li>• صفحات وأجزاء وأحزاب وتخطيط المصحف: Quran.com API v4.</li>
+              <li>• التلاوات الصوتية: MP3Quran.net API v4، وتُشغَّل من خوادم المصدر.</li>
+              <li>
+                • التفسير الميسر: مجمع الملك فهد لطباعة المصحف الشريف، عبر موسوعة القرآن الكريم
+                (QuranEnc)، الإصدار 1.0.1.
+              </li>
               <li>• خطوط: IBM Plex Sans Arabic وAmiri Quran (SIL OFL).</li>
               <li>• أيقونات: Lucide (ISC).</li>
             </ul>
-            <div className="mt-3 flex flex-wrap gap-2">
+            <div className="mt-3 flex flex-wrap gap-3">
               <a
                 href="https://quran.com"
                 target="_blank"
@@ -132,6 +142,22 @@ export default function AboutPage() {
                 className="inline-flex items-center gap-1 text-xs text-brand"
               >
                 Quran.com <ExternalLink className="size-3" />
+              </a>
+              <a
+                href="https://mp3quran.net"
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-1 text-xs text-brand"
+              >
+                MP3Quran <ExternalLink className="size-3" />
+              </a>
+              <a
+                href="https://quranenc.com/ar"
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-1 text-xs text-brand"
+              >
+                QuranEnc <ExternalLink className="size-3" />
               </a>
               <a
                 href="https://tilawa.dev"

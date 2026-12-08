@@ -16,11 +16,16 @@ import { useQuran } from '@/app/providers/quran-context';
 import { useSettingsStore } from '@/application/stores/settings-store';
 import { toast } from '@/application/stores/toast-store';
 import { markReadingPosition } from '@/application/services/reading-service';
-import { toggleBookmark } from '@/infrastructure/db/repositories/bookmarks-repository';
-import { listBookmarks } from '@/infrastructure/db/repositories/bookmarks-repository';
+import {
+  listBookmarks,
+  setBookmarkNote,
+  toggleBookmark,
+} from '@/infrastructure/db/repositories/bookmarks-repository';
 import { AyahCard } from '@/components/quran/AyahCard';
 import { Button } from '@/components/ui/Button';
 import { EmptyState } from '@/components/ui/primitives';
+import { Field, Textarea } from '@/components/ui/form';
+import { Modal } from '@/components/ui/overlay';
 import { toArabicDigits } from '@/domain/quran/arabic';
 import { cn } from '@/lib/cn';
 import type { AyahRecord } from '@/domain/quran';
@@ -187,11 +192,19 @@ export default function ReaderPage() {
   const settings = useSettingsStore((state) => state.settings);
   const updateSettings = useSettingsStore((state) => state.update);
   const [mode, setMode] = useState<'ayah' | 'mushaf'>('ayah');
+  const [noteEditor, setNoteEditor] = useState<{ ayah: AyahRecord; value: string } | null>(null);
 
   const unit = useMemo(() => unitFromParams(qi, params), [qi, params]);
   const bookmarks = useLiveQuery(() => listBookmarks(), []);
   const bookmarkedKeys = useMemo(
     () => new Set((bookmarks ?? []).map((bookmark) => `${bookmark.surah}:${bookmark.ayah}`)),
+    [bookmarks],
+  );
+  const bookmarkByKey = useMemo(
+    () =>
+      new Map(
+        (bookmarks ?? []).map((bookmark) => [`${bookmark.surah}:${bookmark.ayah}`, bookmark]),
+      ),
     [bookmarks],
   );
 
@@ -241,6 +254,26 @@ export default function ReaderPage() {
   }
 
   const groups = groupBySurah(qi, validUnit.ayahs);
+
+  const handleEditNote = (ayah: AyahRecord) => {
+    const existing = bookmarkByKey.get(`${ayah.s}:${ayah.a}`);
+    setNoteEditor({ ayah, value: existing?.note ?? '' });
+  };
+
+  const saveNote = async () => {
+    if (!noteEditor) return;
+    try {
+      await setBookmarkNote({
+        surah: noteEditor.ayah.s,
+        ayah: noteEditor.ayah.a,
+        note: noteEditor.value,
+      });
+      toast('حُفظت الملاحظة على الجهاز', 'success');
+      setNoteEditor(null);
+    } catch {
+      toast('تعذّر حفظ الملاحظة', 'error');
+    }
+  };
 
   const handleToggleBookmark = async (ayah: AyahRecord) => {
     try {
@@ -292,6 +325,21 @@ export default function ReaderPage() {
             aria-label="تكبير خط المصحف"
           >
             <Plus className="size-4" />
+          </button>
+          <span className="mx-1 h-5 w-px bg-line" aria-hidden />
+          <button
+            type="button"
+            onClick={() => {
+              const anchor =
+                Number.isFinite(targetAyah) && targetAyah > 0 ? targetAyah : validUnit.anchor.ayah;
+              const ayah = qi.getAyah(validUnit.anchor.surah, anchor);
+              const page = params.page ? Number(params.page) : (ayah?.p ?? 1);
+              void navigate(`/read/mushaf/${page}${targetAyah ? `?ayah=${targetAyah}` : ''}`);
+            }}
+            className="inline-flex h-8 items-center gap-1.5 rounded-lg px-2 text-xs font-medium text-muted hover:bg-canvas hover:text-ink"
+          >
+            <BookOpen className="size-3.5" />
+            صفحة المصحف
           </button>
           <span className="mx-1 h-5 w-px bg-line" aria-hidden />
           <button
@@ -404,7 +452,9 @@ export default function ReaderPage() {
                     ayah={ayah}
                     surahName={group.name}
                     bookmarked={bookmarkedKeys.has(`${ayah.s}:${ayah.a}`)}
+                    bookmarkNote={bookmarkByKey.get(`${ayah.s}:${ayah.a}`)?.note ?? null}
                     onToggleBookmark={handleToggleBookmark}
+                    onEditNote={handleEditNote}
                   />
                 ))
               )}
@@ -443,6 +493,43 @@ export default function ReaderPage() {
           <span />
         )}
       </nav>
+
+      <Modal
+        open={noteEditor !== null}
+        onClose={() => setNoteEditor(null)}
+        title="ملاحظة على العلامة"
+        description={
+          noteEditor
+            ? `${qi.getSurahName(noteEditor.ayah.s)} · الآية ${toArabicDigits(noteEditor.ayah.a)}`
+            : 'علامة محفوظة'
+        }
+        footer={
+          <div className="flex justify-end gap-2">
+            <Button variant="ghost" onClick={() => setNoteEditor(null)}>
+              إلغاء
+            </Button>
+            <Button onClick={() => void saveNote()}>حفظ الملاحظة</Button>
+          </div>
+        }
+      >
+        <Field label="ملاحظتك" htmlFor="bookmark-note">
+          <Textarea
+            id="bookmark-note"
+            rows={4}
+            maxLength={500}
+            value={noteEditor?.value ?? ''}
+            onChange={(event) =>
+              setNoteEditor((current) =>
+                current ? { ...current, value: event.target.value } : current,
+              )
+            }
+            placeholder="ملاحظة شخصية تُحفظ على جهازك فقط…"
+          />
+        </Field>
+        <p className="mt-2 text-[0.7rem] leading-5 text-muted">
+          تُحفظ الملاحظة مع العلامة في IndexedDB على جهازك، ولا تُرسل إلى أي خادم.
+        </p>
+      </Modal>
 
       <p className="mt-4 flex items-center justify-center gap-1.5 text-center text-xs text-muted">
         {bookmarkedKeys.size > 0 ? (

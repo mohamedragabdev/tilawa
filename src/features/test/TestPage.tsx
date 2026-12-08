@@ -5,48 +5,65 @@ import {
   AlertTriangle,
   ArrowLeft,
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   Download,
+  Eye,
+  EyeOff,
   GraduationCap,
   Loader2,
   Mic,
   Play,
   RotateCcw,
+  Search,
   Square,
   XCircle,
 } from 'lucide-react';
 import { useQuran } from '@/app/providers/quran-context';
 import { useSettingsStore } from '@/application/stores/settings-store';
 import { useEngineStore } from '@/application/stores/engine-store';
+import { useAudioPlayerStore } from '@/application/stores/audio-player-store';
 import { toast } from '@/application/stores/toast-store';
 import { useSpeechCapture } from '@/features/speech/use-speech-capture';
 import { PageHeader } from '@/components/ui/PageHeader';
 import { Badge, Card, EmptyState, Progress, Skeleton } from '@/components/ui/primitives';
 import { Button } from '@/components/ui/Button';
-import { Field, Input, Select } from '@/components/ui/form';
+import { Field, Input, SegmentedControl, Select } from '@/components/ui/form';
 import { AyahText } from '@/components/quran/AyahText';
+import { AyahAudioButton } from '@/features/listen/AyahAudioButton';
+import { FeedbackLegend } from '@/components/quran/FeedbackLegend';
 import { checkSpeechEnvironment, SPEECH_ERROR_MESSAGES } from '@/infrastructure/speech';
 import {
   finishMemorizationTest,
   MINIMUM_PASS_COVERAGE,
 } from '@/application/services/recitation-service';
-import { listTests } from '@/infrastructure/db/repositories/sessions-repository';
+import { listAllTests } from '@/infrastructure/db/repositories/sessions-repository';
 import { MISTAKE_LABELS } from '@/infrastructure/db/records';
+import {
+  EMPTY_TEST_FILTER,
+  filterTests,
+  paginate,
+  type TestOutcomeFilter,
+} from '@/domain/memorization/history';
+import type { MemorizationEvaluation } from '@/domain/memorization/evaluation';
 import { formatDateTime, formatDuration } from '@/lib/date';
 import { toArabicDigits } from '@/domain/quran/arabic';
 import { cn } from '@/lib/cn';
 import type { Passage } from '@/domain/types';
 
 interface TestResultView {
-  accuracy: number;
-  coverage: number;
-  recognized: boolean;
-  passed: boolean;
-  mistakes: number;
+  evaluation: MemorizationEvaluation;
   durationMs: number;
-  wordCount: number;
-  wordsRecited: number;
   passage: Passage;
 }
+
+const PAGE_SIZE = 5;
+
+const CONCEAL_LABELS = {
+  full: 'إخفاء كامل',
+  progressive: 'كشف تدريجي',
+  review: 'مراجعة',
+} as const;
 
 export default function TestPage() {
   const qi = useQuran();
@@ -58,6 +75,7 @@ export default function TestPage() {
   const loadEngine = useEngineStore((state) => state.load);
 
   const capture = useSpeechCapture();
+  const player = useAudioPlayerStore();
   const environment = useMemo(() => checkSpeechEnvironment(), []);
   const [result, setResult] = useState<TestResultView | null>(null);
   const autoLoaded = useRef(false);
@@ -100,7 +118,24 @@ export default function TestPage() {
   const passageAyahs = qi.getPassage(passage);
   const wordCount = qi.countWords(passageAyahs);
 
-  const history = useLiveQuery(() => listTests(8), []);
+  const allTests = useLiveQuery(() => listAllTests(), []);
+  const [historySurah, setHistorySurah] = useState<number | null>(null);
+  const [historyOutcome, setHistoryOutcome] = useState<TestOutcomeFilter>('all');
+  const [historyPage, setHistoryPage] = useState(1);
+
+  const filteredHistory = useMemo(
+    () =>
+      filterTests(allTests ?? [], {
+        ...EMPTY_TEST_FILTER,
+        surah: historySurah,
+        outcome: historyOutcome,
+      }),
+    [allTests, historySurah, historyOutcome],
+  );
+  const historyPageData = useMemo(
+    () => paginate(filteredHistory, historyPage, PAGE_SIZE),
+    [filteredHistory, historyPage],
+  );
 
   const savedRef = useRef<string | null>(null);
   useEffect(() => {
@@ -116,6 +151,7 @@ export default function TestPage() {
         passage,
         ayahs: summary.ayahs,
         wordsRecited: summary.wordsRecited,
+        repeated: summary.repeated,
         mistakes: summary.mistakes,
         model: summary.model,
         threshold: settings.passThreshold,
@@ -125,14 +161,8 @@ export default function TestPage() {
     )
       .then((out) => {
         setResult({
-          accuracy: out.accuracy,
-          coverage: out.coverage,
-          recognized: out.recognized,
-          passed: out.passed,
-          mistakes: out.test.mistakeCount,
+          evaluation: out.evaluation,
           durationMs: out.test.durationMs,
-          wordCount: out.test.wordCount,
-          wordsRecited: out.test.wordsRecited,
           passage,
         });
         toast(
@@ -148,6 +178,7 @@ export default function TestPage() {
   }, [capture.status, capture.summary, passage, qi, settings.passThreshold]);
 
   const active = capture.status === 'active' || capture.status === 'starting';
+  const canStart = engineStatus === 'ready' && environment.supported;
   const start = async () => {
     setResult(null);
     savedRef.current = null;
@@ -168,15 +199,104 @@ export default function TestPage() {
     }
   };
 
+  const stop = async () => {
+    const summary = await capture.stop();
+    if (summary && summary.wordsRecited === 0) {
+      toast('لم يتعرّف المحرّك على أي كلمة، فلن تُحتسب نتيجة.', 'error');
+    }
+  };
+
   const confirmedMistakes = capture.liveMistakes.filter((mistake) => mistake.state === 'confirmed');
-  const canStart = engineStatus === 'ready' && environment.supported;
+  const revealedKeys = useMemo(() => {
+    if (settings.concealMode === 'review') {
+      const keys = new Set<string>();
+      for (let ayah = passage.fromAyah; ayah <= passage.toAyah; ayah += 1) {
+        keys.add(`${passage.surah}:${ayah}`);
+      }
+      return keys;
+    }
+    if (settings.concealMode === 'progressive') {
+      const keys = new Set(capture.ayahs.map((ayah) => `${ayah.surah}:${ayah.ayah}`));
+      if (capture.expected) keys.add(`${capture.expected.surah}:${capture.expected.ayah}`);
+      return keys;
+    }
+    return new Set<string>();
+  }, [capture.ayahs, capture.expected, passage, settings.concealMode]);
+
+  const showTextBeforeAttempt = !result && !active && settings.concealMode === 'review';
+  const textVisible = Boolean(result) || settings.concealMode === 'review' || active;
+
+  const renderPassage = (mode: 'feedback' | 'expected' | 'plain') => (
+    <div className="max-h-56 space-y-1 overflow-y-auto">
+      {passageAyahs
+        .filter(
+          (ayah) =>
+            !active ||
+            settings.concealMode !== 'progressive' ||
+            revealedKeys.has(`${ayah.s}:${ayah.a}`),
+        )
+        .map((ayah) => {
+          const key = `${ayah.s}:${ayah.a}`;
+          const isRevealed = revealedKeys.has(key);
+          if (active && settings.concealMode === 'full') {
+            return (
+              <p key={key} className="text-xs text-muted">
+                الآية {toArabicDigits(ayah.a)} · قيد التسميع
+              </p>
+            );
+          }
+          if (active && settings.concealMode === 'progressive' && !isRevealed) {
+            return (
+              <p key={key} className="text-xs text-muted">
+                الآية {toArabicDigits(ayah.a)} · لم تُسمع بعد
+              </p>
+            );
+          }
+          const playing =
+            player.track?.mode === 'ayah' &&
+            player.track.surah === ayah.s &&
+            player.track.ayah === ayah.a &&
+            player.status === 'playing';
+          return (
+            <div
+              key={key}
+              className={cn(
+                'flex items-start gap-2 rounded-lg px-1 transition-colors',
+                playing && 'bg-brand-soft/50',
+              )}
+              aria-current={playing ? 'true' : undefined}
+            >
+              <AyahText
+                ayah={ayah}
+                className="text-[1.15rem] leading-9"
+                {...(mode === 'feedback' && settings.showWordFeedback
+                  ? { feedback: capture.feedback }
+                  : {})}
+                expectedWord={
+                  mode === 'expected' &&
+                  capture.expected?.surah === ayah.s &&
+                  capture.expected?.ayah === ayah.a
+                    ? capture.expected.word
+                    : null
+                }
+              />
+              {mode === 'feedback' ? (
+                <span className="shrink-0 pt-1">
+                  <AyahAudioButton ayah={ayah} surahName={surahMeta.name} />
+                </span>
+              ) : null}
+            </div>
+          );
+        })}
+    </div>
+  );
 
   return (
     <div className="animate-rise">
       <PageHeader
         eyebrow="اختبار الحفظ"
         title="سَمِّع مقطعك لنعرف موضع الإتقان"
-        description="اختر مقطعًا، ثم اسمعه بصوتك. تُحسب الدقة على الكلمات الصحيحة من إجمالي كلمات المقطع، ولا يُعدّ الاختبار ناجحًا إذا لم يتعرّف المحرّك على تلاوة كافية."
+        description="النص مخفي قبل التسميع وأثناءه في الوضع الكامل. بعد المحاولة فقط يُكشف النص والكلمات المتعرَّف عليها والدقة. لا يُعدّ الاختبار ناجحًا إذا لم يتعرّف المحرّك على تلاوة كافية أو لم تبلغ التغطية ٨٠٪."
         actions={
           <Badge tone="gold">
             <GraduationCap className="size-3.5" /> حد النجاح{' '}
@@ -241,20 +361,66 @@ export default function TestPage() {
                   ? `–${toArabicDigits(passageAyahs.at(-1)?.p ?? 1)}`
                   : ''}
               </Badge>
+              <Badge tone={settings.concealMode === 'review' ? 'info' : 'success'}>
+                {settings.concealMode === 'review' ? (
+                  <Eye className="size-3.5" />
+                ) : (
+                  <EyeOff className="size-3.5" />
+                )}
+                {CONCEAL_LABELS[settings.concealMode]}
+              </Badge>
             </div>
 
             <div className="mt-4 rounded-xl border border-line bg-canvas p-4">
-              <p className="mb-2 text-xs text-muted">نصّ المقطع المطلوب تسميعه</p>
-              <div className="max-h-44 overflow-y-auto">
-                {passageAyahs.map((ayah) => (
-                  <AyahText
-                    key={`${ayah.s}:${ayah.a}`}
-                    ayah={ayah}
-                    className="text-[1.15rem] leading-9"
-                  />
-                ))}
+              <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                <p className="text-xs text-muted">
+                  {active
+                    ? 'التسميع جارٍ — لا يُعرض النص في الوضع الكامل'
+                    : result
+                      ? 'النص والكلمات المتعرَّف عليها'
+                      : 'نصّ المقطع المطلوب تسميعه'}
+                </p>
+                <SegmentedControl
+                  label="وضع الإخفاء"
+                  value={settings.concealMode}
+                  onChange={(concealMode) => void updateSettings({ concealMode })}
+                  options={[
+                    { value: 'full', label: 'إخفاء كامل' },
+                    { value: 'progressive', label: 'كشف تدريجي' },
+                    { value: 'review', label: 'مراجعة' },
+                  ]}
+                />
               </div>
+
+              {!textVisible || (!showTextBeforeAttempt && !active && !result) ? (
+                <div className="flex flex-col items-center gap-2 py-8 text-center">
+                  <span className="grid size-12 place-items-center rounded-full bg-brand-soft text-brand-ink">
+                    <EyeOff className="size-5" />
+                  </span>
+                  <p className="text-sm font-medium text-ink">النص مخفي حتى تبدأ التسميع</p>
+                  <p className="max-w-sm text-xs leading-6 text-muted">
+                    سورة {surahMeta.name} · الآيات {toArabicDigits(passage.fromAyah)}–
+                    {toArabicDigits(passage.toAyah)} · {toArabicDigits(wordCount)} كلمة. لن يظهر أي
+                    نص قرآني أو تلميح في التسمية أو قارئ الشاشة قبل المحاولة.
+                  </p>
+                </div>
+              ) : active && settings.concealMode === 'full' ? (
+                <div className="space-y-2 py-2" aria-live="polite">
+                  <p className="text-sm font-medium text-ink">يستمع المحرّك الآن…</p>
+                  <p className="text-xs text-muted">
+                    تُميَّز الآيات المسمَّعة فقط بعد إنهاء المحاولة. الكلمة الحالية غير معروضة.
+                  </p>
+                  <p className="text-xs text-muted">
+                    تقدّم التقاط الصوت: {toArabicDigits(capture.ayahs.length)} /{' '}
+                    {toArabicDigits(passageAyahs.length)} آية
+                  </p>
+                </div>
+              ) : (
+                renderPassage(result ? 'feedback' : active ? 'expected' : 'plain')
+              )}
             </div>
+
+            {result ? <FeedbackLegend className="mt-3" /> : null}
 
             <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
               <label className="flex flex-1 items-center gap-2 text-xs text-muted">
@@ -277,7 +443,7 @@ export default function TestPage() {
               </label>
               {engineStatus === 'ready' ? (
                 active ? (
-                  <Button variant="danger" onClick={() => void capture.stop()}>
+                  <Button variant="danger" onClick={() => void stop()}>
                     <Square className="size-4" /> أنهِ التسميع
                   </Button>
                 ) : (
@@ -348,19 +514,22 @@ export default function TestPage() {
                   {capture.trackerState === 'locked' ? 'موضع مثبّت' : 'يتتبّع…'}
                 </Badge>
               </div>
-              <div className="mt-3">
-                <p className="mb-1 text-xs text-muted">الكلمة المتوقعة</p>
-                {capture.expected ? (
-                  (() => {
+              {capture.expected ? (
+                <p className="mt-3 text-xs text-muted">
+                  الموضع المتتبَّع: {qi.getSurahName(capture.expected.surah)} · الآية{' '}
+                  {toArabicDigits(capture.expected.ayah)}
+                </p>
+              ) : (
+                <p className="mt-3 text-sm text-muted">انتظر حتى يُثبّت المحرّك موضعك…</p>
+              )}
+              {settings.concealMode === 'review' && capture.expected
+                ? (() => {
                     const ayah = qi.getAyah(capture.expected.surah, capture.expected.ayah);
                     return ayah ? (
                       <AyahText ayah={ayah} expectedWord={capture.expected.word} />
                     ) : null;
                   })()
-                ) : (
-                  <p className="text-sm text-muted">انتظر حتى يُثبّت المحرّك موضعك…</p>
-                )}
-              </div>
+                : null}
               {confirmedMistakes.length > 0 ? (
                 <div className="mt-3 flex flex-wrap gap-1.5">
                   {confirmedMistakes.slice(-8).map((mistake) => (
@@ -378,23 +547,23 @@ export default function TestPage() {
             <Card
               className={cn(
                 'overflow-hidden border-2',
-                result.passed ? 'border-success/50' : 'border-gold/50',
+                result.evaluation.passed ? 'border-success/50' : 'border-gold/50',
               )}
             >
               <div
                 className={cn(
                   'flex flex-wrap items-center justify-between gap-3 p-5',
-                  result.passed ? 'bg-success-soft/60' : 'bg-gold-soft/50',
+                  result.evaluation.passed ? 'bg-success-soft/60' : 'bg-gold-soft/50',
                 )}
               >
                 <div className="flex items-center gap-3">
                   <span
                     className={cn(
                       'grid size-12 place-items-center rounded-xl',
-                      result.passed ? 'bg-success text-white' : 'bg-gold text-white',
+                      result.evaluation.passed ? 'bg-success text-white' : 'bg-gold text-white',
                     )}
                   >
-                    {result.passed ? (
+                    {result.evaluation.passed ? (
                       <CheckCircle2 className="size-6" />
                     ) : (
                       <AlertTriangle className="size-6" />
@@ -402,50 +571,90 @@ export default function TestPage() {
                   </span>
                   <div>
                     <p className="text-lg font-bold text-ink">
-                      {result.passed ? 'أُجيز المقطع' : 'لم يُجَز بعد'}
+                      {result.evaluation.passed ? 'أُجيز المقطع' : 'لم يُجَز بعد'}
                     </p>
-                    <p className="text-xs text-muted">
-                      {result.passed
-                        ? 'سُجّلت الآيات في محفوظاتك وأُنشئت بطاقة مراجعة.'
-                        : result.recognized
-                          ? 'راجع الأخطاء ثم أعد المحاولة.'
-                          : 'لم يتعرّف المحرّك على تلاوة كافية، ولن تُحتسب نتيجة.'}
+                    <p className="max-w-md text-xs leading-6 text-muted">
+                      {result.evaluation.explanation}
                     </p>
                   </div>
                 </div>
                 <div className="text-left">
                   <p className="text-xs text-muted">الدقة</p>
                   <p className="text-2xl font-bold tabular-nums text-ink">
-                    {toArabicDigits(result.accuracy)}٪
+                    {toArabicDigits(result.evaluation.accuracy)}٪
                   </p>
                 </div>
               </div>
-              <div className="grid grid-cols-2 gap-4 p-5 sm:grid-cols-4">
+
+              <div className="grid grid-cols-2 gap-4 p-5 sm:grid-cols-3 lg:grid-cols-4">
                 <div>
-                  <p className="text-xs text-muted">التغطية</p>
-                  <p className="font-semibold text-ink">{toArabicDigits(result.coverage)}٪</p>
-                </div>
-                <div>
-                  <p className="text-xs text-muted">الكلمات المسموعة</p>
-                  <p className="font-semibold text-ink">
-                    {toArabicDigits(result.wordsRecited)} / {toArabicDigits(result.wordCount)}
+                  <p className="text-xs text-muted">صحيحة</p>
+                  <p className="font-semibold text-success">
+                    {toArabicDigits(result.evaluation.correct)}
                   </p>
                 </div>
                 <div>
-                  <p className="text-xs text-muted">الأخطاء</p>
-                  <p className="font-semibold text-ink">{toArabicDigits(result.mistakes)}</p>
+                  <p className="text-xs text-muted">خاطئة</p>
+                  <p className="font-semibold text-danger">
+                    {toArabicDigits(result.evaluation.incorrect)}
+                  </p>
+                </div>
+                <div>
+                  <p className="text-xs text-muted">مفقودة</p>
+                  <p className="font-semibold text-danger">
+                    {toArabicDigits(result.evaluation.missing)}
+                  </p>
+                </div>
+                <div>
+                  <p className="text-xs text-muted">مكرّرة</p>
+                  <p className="font-semibold text-ink">
+                    {toArabicDigits(result.evaluation.repeated)}
+                  </p>
+                </div>
+                <div>
+                  <p className="text-xs text-muted">غير مؤكدة</p>
+                  <p className="font-semibold text-gold">
+                    {toArabicDigits(result.evaluation.uncertain)}
+                  </p>
+                </div>
+                <div>
+                  <p className="text-xs text-muted">غير مدعومة</p>
+                  <p className="font-semibold text-info">
+                    {toArabicDigits(result.evaluation.unsupported)}
+                  </p>
+                </div>
+                <div>
+                  <p className="text-xs text-muted">التغطية</p>
+                  <p className="font-semibold text-ink">
+                    {toArabicDigits(result.evaluation.coverage)}٪
+                  </p>
                 </div>
                 <div>
                   <p className="text-xs text-muted">المدة</p>
                   <p className="font-semibold text-ink">{formatDuration(result.durationMs)}</p>
                 </div>
+                <div>
+                  <p className="text-xs text-muted">التعرّف</p>
+                  <p
+                    className={cn(
+                      'font-semibold',
+                      result.evaluation.recognized ? 'text-success' : 'text-danger',
+                    )}
+                  >
+                    {result.evaluation.recognized ? 'تم' : 'لم يتم'}
+                  </p>
+                </div>
               </div>
-              {!result.passed && result.recognized && result.coverage < MINIMUM_PASS_COVERAGE ? (
-                <p className="border-t border-line px-5 py-3 text-xs text-danger">
-                  التغطية أقل من {toArabicDigits(MINIMUM_PASS_COVERAGE)}٪؛ يُشترط سماع أغلب كلمات
-                  المقطع للإجازة.
+
+              <div className="border-t border-line px-5 py-3 text-xs leading-6 text-muted">
+                <p>
+                  النجاح يتطلب تعرّفًا فعليًا، وتغطية ≥ {toArabicDigits(MINIMUM_PASS_COVERAGE)}٪، ودقة
+                  ≥ {toArabicDigits(result.evaluation.threshold)}٪. الدقة أقل من نصف الحد (
+                  {toArabicDigits(result.evaluation.halfThreshold)}٪) رسوب تلقائي. «غير المؤكدة» لا
+                  تُحتسب خطأً مؤكدًا أبدًا.
                 </p>
-              ) : null}
+              </div>
+
               <div className="flex flex-wrap gap-2 border-t border-line p-4">
                 <Link
                   to={`/read/surah/${result.passage.surah}?ayah=${result.passage.fromAyah}`}
@@ -472,42 +681,147 @@ export default function TestPage() {
         <div className="space-y-4">
           <Card>
             <div className="flex items-center justify-between border-b border-line px-4 py-3">
-              <h2 className="text-sm font-semibold text-ink">آخر الاختبارات</h2>
+              <h2 className="text-sm font-semibold text-ink">سجل الاختبارات</h2>
               <GraduationCap className="size-4 text-muted" />
             </div>
+            <div className="space-y-2 border-b border-line p-3">
+              <div className="flex gap-2">
+                <Select
+                  aria-label="تصفية السجل بالسورة"
+                  value={historySurah ?? ''}
+                  onChange={(event) => {
+                    setHistorySurah(event.target.value ? Number(event.target.value) : null);
+                    setHistoryPage(1);
+                  }}
+                  className="h-9 text-xs"
+                >
+                  <option value="">كل السور</option>
+                  {qi.surahs.map((item) => (
+                    <option key={item.id} value={item.id}>
+                      {item.name}
+                    </option>
+                  ))}
+                </Select>
+                <Select
+                  aria-label="تصفية السجل بالنتيجة"
+                  value={historyOutcome}
+                  onChange={(event) => {
+                    setHistoryOutcome(event.target.value as TestOutcomeFilter);
+                    setHistoryPage(1);
+                  }}
+                  className="h-9 text-xs"
+                >
+                  <option value="all">الكل</option>
+                  <option value="passed">ناجح</option>
+                  <option value="failed">راسب</option>
+                </Select>
+              </div>
+            </div>
             <div className="p-4">
-              {history === undefined ? (
+              {allTests === undefined ? (
                 <div className="space-y-2">
                   <Skeleton className="h-12" />
                   <Skeleton className="h-12" />
                 </div>
-              ) : history.length === 0 ? (
-                <EmptyState title="لا اختبارات بعد" description="ستظهر نتائجك هنا بعد أول تسميع." />
+              ) : filteredHistory.length === 0 ? (
+                <EmptyState
+                  title="لا اختبارات مطابقة"
+                  description="ستظهر نتائجك هنا بعد أول تسميع، ويمكنك تصفيتها بالسورة والنتيجة."
+                />
               ) : (
-                <ul className="space-y-2">
-                  {history.map((test) => (
-                    <li key={test.id} className="rounded-xl border border-line p-3">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="truncate text-sm font-medium text-ink">
-                          {qi.getSurahName(test.surah)} · {toArabicDigits(test.fromAyah)}–
-                          {toArabicDigits(test.toAyah)}
-                        </span>
-                        {test.passed ? (
-                          <CheckCircle2 className="size-4 shrink-0 text-success" />
-                        ) : (
-                          <XCircle className="size-4 shrink-0 text-muted" />
-                        )}
-                      </div>
-                      <div className="mt-1 flex items-center justify-between text-xs text-muted">
-                        <span>
-                          دقة {toArabicDigits(test.accuracy)}٪ · تغطية{' '}
-                          {toArabicDigits(test.coverage)}٪
-                        </span>
-                        <span>{formatDateTime(test.createdAt)}</span>
-                      </div>
-                    </li>
-                  ))}
-                </ul>
+                <>
+                  <ul className="space-y-2">
+                    {historyPageData.items.map((test) => (
+                      <li key={test.id} className="rounded-xl border border-line p-3">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="truncate text-sm font-medium text-ink">
+                            {qi.getSurahName(test.surah)} · {toArabicDigits(test.fromAyah)}–
+                            {toArabicDigits(test.toAyah)}
+                          </span>
+                          {test.passed ? (
+                            <CheckCircle2 className="size-4 shrink-0 text-success" />
+                          ) : (
+                            <XCircle className="size-4 shrink-0 text-muted" />
+                          )}
+                        </div>
+                        <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted">
+                          <span>دقة {toArabicDigits(test.accuracy)}٪</span>
+                          <span>تغطية {toArabicDigits(test.coverage)}٪</span>
+                          <span>صحيحة {toArabicDigits(test.correct)}</span>
+                          <span>خطأ {toArabicDigits(test.incorrect)}</span>
+                          <span>مفقودة {toArabicDigits(test.missing)}</span>
+                          {test.uncertain > 0 ? (
+                            <span>غير مؤكدة {toArabicDigits(test.uncertain)}</span>
+                          ) : null}
+                          <span className="ms-auto">{formatDateTime(test.createdAt)}</span>
+                        </div>
+                        <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[0.7rem] text-muted">
+                          <span>مدة {formatDuration(test.durationMs)}</span>
+                          <span>حد النجاح {toArabicDigits(test.threshold)}٪</span>
+                          {test.hardFail ? <span className="text-danger">رسوب تلقائي</span> : null}
+                        </div>
+                        {(() => {
+                          const confirmed = test.mistakes
+                            .filter(
+                              (mistake) =>
+                                mistake.state !== 'suspected' && mistake.state !== 'resolved',
+                            )
+                            .slice(0, 4);
+                          if (confirmed.length === 0) return null;
+                          return (
+                            <div className="mt-2 flex flex-wrap gap-1.5">
+                              {confirmed.map((mistake) => (
+                                <Link
+                                  key={mistake.id}
+                                  to={`/read/surah/${mistake.surah}?ayah=${mistake.ayah}`}
+                                  className="inline-flex items-center gap-1 rounded-full bg-danger-soft px-2 py-0.5 text-[0.68rem] text-danger hover:underline"
+                                  aria-label={`فتح الآية ${mistake.ayah} عند الخطأ`}
+                                >
+                                  {(MISTAKE_LABELS as Record<string, string>)[mistake.errorClass] ??
+                                    mistake.errorClass}{' '}
+                                  · {toArabicDigits(mistake.ayah)}
+                                </Link>
+                              ))}
+                            </div>
+                          );
+                        })()}
+                        <Link
+                          to={`/read/surah/${test.surah}?ayah=${test.fromAyah}`}
+                          className="mt-2 inline-flex items-center gap-1 text-[0.7rem] font-medium text-brand"
+                        >
+                          <Search className="size-3" /> فتح الآيات
+                        </Link>
+                      </li>
+                    ))}
+                  </ul>
+                  <div className="mt-3 flex items-center justify-between text-xs text-muted">
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => setHistoryPage((value) => Math.max(1, value - 1))}
+                      disabled={historyPageData.page <= 1}
+                      aria-label="الصفحة السابقة"
+                    >
+                      <ChevronRight className="size-4" /> السابق
+                    </Button>
+                    <span>
+                      {toArabicDigits(historyPageData.page)} /{' '}
+                      {toArabicDigits(historyPageData.pageCount)} ·{' '}
+                      {toArabicDigits(historyPageData.total)} اختبار
+                    </span>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      onClick={() =>
+                        setHistoryPage((value) => Math.min(historyPageData.pageCount, value + 1))
+                      }
+                      disabled={historyPageData.page >= historyPageData.pageCount}
+                      aria-label="الصفحة التالية"
+                    >
+                      التالي <ChevronLeft className="size-4" />
+                    </Button>
+                  </div>
+                </>
               )}
             </div>
           </Card>
@@ -516,8 +830,9 @@ export default function TestPage() {
             <h2 className="mb-2 text-sm font-semibold text-ink">كيف تُحسب الدقة؟</h2>
             <p className="text-xs leading-6 text-muted">
               الدقة = الكلمات الصحيحة ÷ كلمات المقطع. كل خطأ مؤكد (كلمة خاطئة أو محذوفة أو زائدة أو
-              مقطع متجاوز) يُحسب ككلمة مفقودة. لا يُجاز المقطع إذا كانت التغطية أقل من{' '}
-              {toArabicDigits(MINIMUM_PASS_COVERAGE)}٪ أو لم يُتعرَّف على أي كلمة.
+              مقطع متجاوز) يُحسب ككلمة مفقودة. «غير المؤكدة» و«غير المدعومة» تُعرض للمعلومات ولا تُحتسب
+              خطأً. لا يُجاز المقطع إذا كانت التغطية أقل من {toArabicDigits(MINIMUM_PASS_COVERAGE)}٪
+              أو لم يُتعرَّف على أي كلمة، أو كانت الدقة أقل من نصف حد النجاح.
             </p>
             <div className="mt-3 flex items-center gap-2 text-xs text-muted">
               <Loader2 className="size-3.5" />

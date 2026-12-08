@@ -15,6 +15,11 @@ export const settingsSchema = z.object({
   passThreshold: z.number().min(50).max(100).default(90),
   reduceMotion: z.boolean().default(false),
   showWordHighlight: z.boolean().default(true),
+  showWordFeedback: z.boolean().default(true),
+  concealMode: z.enum(['full', 'progressive', 'review']).default('full'),
+  reciterCode: z.string().min(1).default('mahmoud-husary/r1'),
+  reciterName: z.string().min(1).default('محمود خليل الحصري'),
+  audioQuality: z.enum(['original', 'mp3_64', 'opus_48']).default('original'),
   lastBackupAt: z.string().nullable().default(null),
 });
 

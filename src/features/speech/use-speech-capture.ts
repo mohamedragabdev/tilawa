@@ -18,6 +18,13 @@ import {
   type SpeechWordRef,
 } from '@/infrastructure/speech';
 import { isSpeechDebugEnabled, speechDebug, speechDebugError } from '@/infrastructure/speech/debug';
+import {
+  TILAWA_ENGINE_ANALYZER,
+  wordKey,
+  type EngineMistakeSignal,
+  type EngineObservation,
+  type WordFeedback,
+} from '@/domain/pronunciation';
 
 export type CaptureStatus = 'idle' | 'starting' | 'active' | 'stopping' | 'finished' | 'error';
 
@@ -41,6 +48,7 @@ export interface CaptureSummary {
   durationMs: number;
   ayahs: AyahRef[];
   wordsRecited: number;
+  repeated: number;
   mistakes: RecitationMistakeRecord[];
   model: EngineInfoRecord;
 }
@@ -86,6 +94,9 @@ export interface UseSpeechCaptureResult {
   lastWord: SpeechWordRef | null;
   liveMistakes: RecitationMistakeRecord[];
   wordsRecited: number;
+  repeated: number;
+  /** Word-level feedback derived only from engine observations and checker events. */
+  feedback: ReadonlyMap<string, WordFeedback>;
   ayahs: AyahRef[];
   level: number;
   elapsedMs: number;
@@ -113,7 +124,9 @@ export function useSpeechCapture(): UseSpeechCaptureResult {
   const [expected, setExpected] = useState<SpeechWordRef | null>(null);
   const [lastWord, setLastWord] = useState<SpeechWordRef | null>(null);
   const [liveMistakes, setLiveMistakes] = useState<RecitationMistakeRecord[]>([]);
+  const [feedback, setFeedback] = useState<ReadonlyMap<string, WordFeedback>>(() => new Map());
   const [wordsRecited, setWordsRecited] = useState(0);
+  const [repeated, setRepeated] = useState(0);
   const [ayahs, setAyahs] = useState<AyahRef[]>([]);
   const [level, setLevel] = useState(-70);
   const [elapsedMs, setElapsedMs] = useState(0);
@@ -132,6 +145,12 @@ export function useSpeechCapture(): UseSpeechCaptureResult {
   const wordsRef = useRef<Set<string>>(new Set());
   const ayahsRef = useRef<Map<string, AyahRef>>(new Map());
   const mistakesRef = useRef<Map<string, RecitationMistakeRecord>>(new Map());
+  const observationsRef = useRef<Map<string, EngineObservation>>(new Map());
+  const signalsRef = useRef<Map<string, EngineMistakeSignal>>(new Map());
+  const minConfidenceRef = useRef(0.6);
+  const repeatedRef = useRef(0);
+  const lastObservedRef = useRef<{ key: string; index: number } | null>(null);
+  const maxObservedIndexRef = useRef(-1);
   const stopPromiseRef = useRef<Promise<CaptureSummary | null> | null>(null);
   const cancelStartRef = useRef(false);
   const signalRef = useRef(false);
@@ -173,6 +192,39 @@ export function useSpeechCapture(): UseSpeechCaptureResult {
     [qi],
   );
 
+  const refreshFeedback = useCallback(() => {
+    const next = TILAWA_ENGINE_ANALYZER.analyze({
+      observations: Array.from(observationsRef.current.values()),
+      mistakes: Array.from(signalsRef.current.values()),
+      minConfidence: minConfidenceRef.current,
+    });
+    setFeedback(next);
+  }, []);
+
+  const expandSpan = useCallback(
+    (span: SpeechSpan): SpeechWordRef[] => {
+      const result: SpeechWordRef[] = [];
+      try {
+        const startIndex = qi.getGlobalIndex(span.start.surah, span.start.ayah);
+        const endIndex = qi.getGlobalIndex(span.end.surah, span.end.ayah);
+        if (endIndex < startIndex || endIndex - startIndex > 30) return result;
+        for (let index = startIndex; index <= endIndex; index += 1) {
+          const ayah = qi.getAyahAtGlobal(index);
+          if (!ayah) continue;
+          const fromWord = index === startIndex ? span.start.word : 1;
+          const toWord = index === endIndex ? span.end.word : ayah.w.length;
+          for (let word = fromWord; word <= toWord; word += 1) {
+            result.push({ surah: ayah.s, ayah: ayah.a, word });
+          }
+        }
+      } catch {
+        // Outside the verified reference: never fabricate feedback.
+      }
+      return result;
+    },
+    [qi],
+  );
+
   const handleEvent = useCallback(
     (event: SpeechEvent) => {
       if (event.type === 'position') {
@@ -182,7 +234,43 @@ export function useSpeechCapture(): UseSpeechCaptureResult {
         const best = event.observed[0];
         if (best) {
           setLastWord(best.word);
+          const observedKey = `${best.word.surah}:${best.word.ayah}:${best.word.word}`;
+          const wasSeen = wordsRef.current.has(observedKey);
           addSpan(best.span);
+
+          const words = expandSpan(best.span);
+          for (const word of words) {
+            const key = wordKey(word.surah, word.ayah, word.word);
+            const previous = observationsRef.current.get(key);
+            if (previous?.tracker === 'locked' && event.state !== 'locked') continue;
+            observationsRef.current.set(key, {
+              surah: word.surah,
+              ayah: word.ayah,
+              word: word.word,
+              confidence: best.confidence,
+              tracker: event.state,
+            });
+          }
+
+          try {
+            const index = qi.getGlobalIndex(best.word.surah, best.word.ayah);
+            const last = lastObservedRef.current;
+            if (
+              index < maxObservedIndexRef.current &&
+              last &&
+              last.key !== observedKey &&
+              wasSeen
+            ) {
+              repeatedRef.current += 1;
+              setRepeated(repeatedRef.current);
+            }
+            maxObservedIndexRef.current = Math.max(maxObservedIndexRef.current, index);
+            lastObservedRef.current = { key: observedKey, index };
+          } catch {
+            // A reference outside the dataset never affects the repeat estimate.
+          }
+
+          refreshFeedback();
         }
         if (isSpeechDebugEnabled() && event.state !== lastLoggedStateRef.current) {
           lastLoggedStateRef.current = event.state;
@@ -201,7 +289,16 @@ export function useSpeechCapture(): UseSpeechCaptureResult {
         if (!record) return;
         checkerCountRef.current += 1;
         mistakesRef.current.set(record.id, record);
+        signalsRef.current.set(record.id, {
+          surah: record.surah,
+          ayah: record.ayah,
+          word: record.word,
+          errorClass: record.errorClass,
+          state: record.state,
+          confidence: record.confidence,
+        });
         setLiveMistakes(Array.from(mistakesRef.current.values()));
+        refreshFeedback();
         if (isSpeechDebugEnabled()) {
           speechDebug('info', 'recognition', 'checker event', {
             state: record.state,
@@ -212,7 +309,7 @@ export function useSpeechCapture(): UseSpeechCaptureResult {
         }
       }
     },
-    [addSpan],
+    [addSpan, expandSpan, qi, refreshFeedback],
   );
 
   useEffect(() => {
@@ -287,7 +384,15 @@ export function useSpeechCapture(): UseSpeechCaptureResult {
       wordsRef.current = new Set();
       ayahsRef.current = new Map();
       mistakesRef.current = new Map();
+      observationsRef.current = new Map();
+      signalsRef.current = new Map();
+      minConfidenceRef.current = options.policy.minConfidence;
+      repeatedRef.current = 0;
+      lastObservedRef.current = null;
+      maxObservedIndexRef.current = -1;
       setLiveMistakes([]);
+      setFeedback(new Map());
+      setRepeated(0);
       setAyahs([]);
       setWordsRecited(0);
       setTrackerState('acquiring');
@@ -425,6 +530,7 @@ export function useSpeechCapture(): UseSpeechCaptureResult {
           (a, b) => qi.getGlobalIndex(a.surah, a.ayah) - qi.getGlobalIndex(b.surah, b.ayah),
         ),
         wordsRecited: wordsRef.current.size,
+        repeated: repeatedRef.current,
         mistakes: finalMistakes,
         model: adapter.getModelInfo() ?? EMPTY_MODEL,
       };
@@ -455,7 +561,14 @@ export function useSpeechCapture(): UseSpeechCaptureResult {
     wordsRef.current = new Set();
     ayahsRef.current = new Map();
     mistakesRef.current = new Map();
+    observationsRef.current = new Map();
+    signalsRef.current = new Map();
+    repeatedRef.current = 0;
+    lastObservedRef.current = null;
+    maxObservedIndexRef.current = -1;
     setLiveMistakes([]);
+    setFeedback(new Map());
+    setRepeated(0);
     setAyahs([]);
     setWordsRecited(0);
     setTrackerState('acquiring');
@@ -480,6 +593,8 @@ export function useSpeechCapture(): UseSpeechCaptureResult {
     lastWord,
     liveMistakes,
     wordsRecited,
+    repeated,
+    feedback,
     ayahs,
     level,
     elapsedMs,

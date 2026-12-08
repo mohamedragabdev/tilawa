@@ -1,6 +1,11 @@
 import { memo } from 'react';
 import type { AyahRecord } from '@/domain/quran';
 import { toArabicDigits } from '@/domain/quran/arabic';
+import {
+  WORD_FEEDBACK_LABELS,
+  type WordFeedback,
+  type WordFeedbackState,
+} from '@/domain/pronunciation';
 import { cn } from '@/lib/cn';
 
 export interface AyahHighlight {
@@ -8,6 +13,11 @@ export interface AyahHighlight {
   expectedWord?: number | null;
   errorWords?: ReadonlySet<number>;
   memorized?: boolean;
+  /**
+   * Word feedback keyed `surah:ayah:word`. Only states produced by the active
+   * analyzer are rendered; a missing entry stays unstyled.
+   */
+  feedback?: ReadonlyMap<string, WordFeedback>;
 }
 
 export interface AyahTextProps extends AyahHighlight {
@@ -16,6 +26,15 @@ export interface AyahTextProps extends AyahHighlight {
   className?: string;
   onWordClick?: (word: number) => void;
 }
+
+const FEEDBACK_CLASS: Record<WordFeedbackState, string> = {
+  correct: 'word-span--fb-correct',
+  word_error: 'word-span--fb-word-error',
+  diacritic_error: 'word-span--fb-diacritic-error',
+  missing: 'word-span--fb-missing',
+  uncertain: 'word-span--fb-uncertain',
+  pending: 'word-span--fb-pending',
+};
 
 /**
  * Renders the verified word array exactly as stored, so a word highlighted by
@@ -27,6 +46,7 @@ export const AyahText = memo(function AyahText({
   expectedWord,
   errorWords,
   memorized,
+  feedback,
   showNumber = true,
   className,
   onWordClick,
@@ -38,6 +58,8 @@ export const AyahText = memo(function AyahText({
         const isActive = activeWords?.has(wordNumber) ?? false;
         const isExpected = expectedWord === wordNumber;
         const isError = errorWords?.has(wordNumber) ?? false;
+        const entry = feedback?.get(`${ayah.s}:${ayah.a}:${wordNumber}`);
+        const feedbackClass = entry ? FEEDBACK_CLASS[entry.state] : undefined;
         return (
           <span key={wordNumber}>
             <span
@@ -47,8 +69,14 @@ export const AyahText = memo(function AyahText({
                 isExpected && !isActive && 'word-span--expected',
                 isError && 'word-span--error',
                 memorized && !isActive && !isExpected && !isError && 'word-span--memorized',
+                feedbackClass,
               )}
               data-word={wordNumber}
+              data-feedback={entry?.state}
+              title={entry ? `${WORD_FEEDBACK_LABELS[entry.state]} — ${entry.reason}` : undefined}
+              aria-label={
+                entry ? `${word}، ${WORD_FEEDBACK_LABELS[entry.state]}، ${entry.reason}` : undefined
+              }
               onClick={onWordClick ? () => onWordClick(wordNumber) : undefined}
               role={onWordClick ? 'button' : undefined}
               tabIndex={onWordClick ? 0 : undefined}

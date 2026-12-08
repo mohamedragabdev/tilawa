@@ -1,6 +1,7 @@
 import Dexie, { type Table } from 'dexie';
 import { toDateKey } from '@/lib/date';
 import type {
+  AudioDownloadRecord,
   BookmarkRecord,
   DailyActivityRecord,
   HifzTrackRecord,
@@ -17,7 +18,7 @@ import type {
 } from './records';
 
 export const DB_NAME = 'tilawa';
-export const DB_SCHEMA_VERSION = 2;
+export const DB_SCHEMA_VERSION = 3;
 
 const V1_STORES = {
   settings: 'key',
@@ -39,6 +40,14 @@ const V2_STORES = {
   dailyActivity: 'date, updatedAt',
 };
 
+const V3_STORES = {
+  ...V2_STORES,
+  // Audio metadata only. The audio blobs live in a separate IndexedDB database
+  // (`tilawa-audio`) so exports, migrations and table scans never load megabytes
+  // of audio. This table is deliberately excluded from BACKUP_TABLES.
+  audioDownloads: 'id, recitationCode, surah, createdAt',
+};
+
 export class TilawaDatabase extends Dexie {
   settings!: Table<SettingRecord, string>;
   bookmarks!: Table<BookmarkRecord, string>;
@@ -53,6 +62,7 @@ export class TilawaDatabase extends Dexie {
   revisionCards!: Table<RevisionCardRecord, string>;
   revisionLogs!: Table<RevisionLogRecord, string>;
   dailyActivity!: Table<DailyActivityRecord, string>;
+  audioDownloads!: Table<AudioDownloadRecord, string>;
 
   constructor(name = DB_NAME) {
     super(name);
@@ -113,6 +123,11 @@ export class TilawaDatabase extends Dexie {
             .bulkPut(Array.from(activity.values()));
         }
       });
+
+    // v3 — audio download metadata. The record payloads gain optional fields
+    // (see memorizationTestSchema) but no existing index changes, so old rows
+    // remain valid without a data rewrite.
+    this.version(3).stores(V3_STORES);
 
     this.on('populate', () => {
       // A fresh install has no rows; defaults live in the settings domain.

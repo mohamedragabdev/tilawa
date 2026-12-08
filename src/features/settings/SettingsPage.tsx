@@ -19,6 +19,7 @@ import { Badge, Card } from '@/components/ui/primitives';
 import { Button } from '@/components/ui/Button';
 import { SegmentedControl, Switch } from '@/components/ui/form';
 import { DEFAULT_SETTINGS } from '@/domain/settings/settings';
+import { AUDIO_QUALITY_LABELS } from '@/domain/audio';
 import { toArabicDigits } from '@/domain/quran/arabic';
 import { formatRelative } from '@/lib/date';
 import { cn } from '@/lib/cn';
@@ -189,6 +190,28 @@ export default function SettingsPage() {
             label="إبراز الكلمة المتتبَّعة"
             description="تلوين الكلمة الحالية والكلمة المتوقعة أثناء التلاوة المباشرة."
           />
+          <Switch
+            checked={settings.showWordFeedback}
+            onChange={(value) => void update({ showWordFeedback: value })}
+            label="تغذية راجعة كلمة بكلمة"
+            description="إظهار حالات الكلمات (صحيحة، خطأ، مفقودة، غير مؤكدة) بعد التسميع. لا تُعرض أخطاء التشكيل لعدم دعمها في المحرّك الحالي."
+          />
+          <div>
+            <p className="mb-1.5 text-xs font-medium text-muted">إخفاء نص الحفظ</p>
+            <SegmentedControl
+              label="إخفاء نص الحفظ"
+              value={settings.concealMode}
+              onChange={(concealMode) => void update({ concealMode })}
+              options={[
+                { value: 'full', label: 'إخفاء كامل' },
+                { value: 'progressive', label: 'كشف تدريجي' },
+                { value: 'review', label: 'مراجعة' },
+              ]}
+            />
+            <p className="mt-1 text-[0.68rem] leading-5 text-muted">
+              «الإخفاء الكامل» يخفي النص قبل التسميع وأثناءه، ويُظهره بعد المحاولة فقط.
+            </p>
+          </div>
           <div className="rounded-xl bg-canvas p-3 text-xs leading-6 text-muted">
             يُحفظ موضع قراءتك عند فتح سورة أو صفحة، ويظهر في الرئيسية وفي سجلّ المصحف. لا يُسجَّل التمرير
             السلبي كقراءة.
@@ -323,6 +346,42 @@ export default function SettingsPage() {
                 <Sparkles className="size-3.5 text-gold" /> إدارة المحرّك
               </Link>
             </div>
+          </div>
+        </Section>
+
+        <Section
+          icon={<Volume2 className="size-4" />}
+          title="الاستماع والتلاوات"
+          description="اختيار القارئ وجودة الصوت تنطبق على الاستماع المباشر وتنزيل السور. الملفات الصوتية تُحفظ منفصلة عن بياناتك النصية."
+        >
+          <div className="rounded-xl border border-line p-3">
+            <p className="text-xs font-medium text-ink">القارئ الحالي</p>
+            <p className="mt-1 text-sm text-ink">{settings.reciterName}</p>
+            <p className="mt-0.5 text-[0.68rem] text-muted" dir="ltr">
+              {settings.reciterCode}
+            </p>
+            <Link
+              to="/listen"
+              className="mt-2 inline-flex h-9 items-center gap-1.5 rounded-xl border border-line-strong px-3 text-xs font-medium text-ink"
+            >
+              <Volume2 className="size-3.5 text-brand" /> اختيار القارئ وإدارة التنزيلات
+            </Link>
+          </div>
+          <div>
+            <p className="mb-1.5 text-xs font-medium text-muted">جودة الصوت المفضّلة</p>
+            <SegmentedControl
+              label="جودة الصوت المفضّلة"
+              value={settings.audioQuality}
+              onChange={(audioQuality) => void update({ audioQuality })}
+              options={[
+                { value: 'original', label: AUDIO_QUALITY_LABELS.original },
+                { value: 'mp3_64', label: AUDIO_QUALITY_LABELS.mp3_64 },
+                { value: 'opus_48', label: AUDIO_QUALITY_LABELS.opus_48 },
+              ]}
+            />
+            <p className="mt-1 text-[0.68rem] leading-5 text-muted">
+              تُستخدم الجودة المتاحة فعلًا لكل قارئ؛ عند غيابها يُستعمل الملف الأصلي.
+            </p>
           </div>
         </Section>
 

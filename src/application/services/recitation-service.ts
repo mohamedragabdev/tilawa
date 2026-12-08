@@ -1,6 +1,11 @@
 import type { AyahRef, Passage } from '@/domain/types';
 import type { QuranIndex } from '@/domain/quran';
-import { countMistakes, gradeTest, totalMistakes } from '@/domain/mistakes';
+import { countMistakes, totalMistakes } from '@/domain/mistakes';
+import {
+  evaluateMemorizationTest,
+  MINIMUM_PASS_COVERAGE,
+  type MemorizationEvaluation,
+} from '@/domain/memorization/evaluation';
 import { todayKey } from '@/lib/date';
 import { newId } from '@/lib/id';
 import { db } from '@/infrastructure/db';
@@ -93,6 +98,8 @@ export interface FinishTestInput {
   model: EngineInfoRecord;
   threshold: number;
   trackId: string | null;
+  /** Repeats reported by the engine; informational, never a penalty by itself. */
+  repeated?: number;
 }
 
 export interface FinishTestResult {
@@ -102,10 +109,11 @@ export interface FinishTestResult {
   accuracy: number;
   coverage: number;
   recognized: boolean;
+  evaluation: MemorizationEvaluation;
 }
 
 /** Coverage below this value cannot pass, even with no reported mistakes. */
-export const MINIMUM_PASS_COVERAGE = 80;
+export { MINIMUM_PASS_COVERAGE };
 
 export async function finishMemorizationTest(
   input: FinishTestInput,
@@ -116,13 +124,16 @@ export async function finishMemorizationTest(
   const wordCount = qi.countWords(passageAyahs);
   const ayahs = uniqueAyahs(input.ayahs);
   const recognized = ayahs.length > 0 && input.wordsRecited > 0;
-  const coverage =
-    wordCount > 0
-      ? Math.round((Math.min(input.wordsRecited, wordCount) / wordCount) * 1000) / 10
-      : 0;
-  const graded = gradeTest({ wordCount, mistakes: input.mistakes, threshold: input.threshold });
-  const passed = recognized && coverage >= MINIMUM_PASS_COVERAGE && graded.passed;
-  const accuracy = recognized ? graded.accuracy : 0;
+  const evaluation = evaluateMemorizationTest({
+    wordCount,
+    wordsRecited: input.wordsRecited,
+    recognized,
+    threshold: input.threshold,
+    mistakes: input.mistakes,
+    repeated: input.repeated ?? 0,
+  });
+  const passed = evaluation.passed;
+  const accuracy = recognized ? evaluation.accuracy : 0;
   const mistakeCounts = countMistakes(input.mistakes);
 
   const session: RecitationSessionRecord = {
@@ -151,7 +162,7 @@ export async function finishMemorizationTest(
     toAyah: input.passage.toAyah,
     wordCount,
     wordsRecited: Math.max(0, input.wordsRecited),
-    coverage,
+    coverage: evaluation.coverage,
     recognized,
     mistakeCount: totalMistakes(mistakeCounts),
     accuracy,
@@ -161,6 +172,14 @@ export async function finishMemorizationTest(
     mistakes: input.mistakes,
     createdAt: now.toISOString(),
     trackId: input.trackId,
+    correct: evaluation.correct,
+    incorrect: evaluation.incorrect,
+    missing: evaluation.missing,
+    repeated: evaluation.repeated,
+    uncertain: evaluation.uncertain,
+    unsupported: evaluation.unsupported,
+    hardFail: evaluation.hardFail,
+    scoringVersion: 2,
   };
 
   await db.recitationSessions.put(session);
@@ -194,5 +213,5 @@ export async function finishMemorizationTest(
     recitationSeconds: Math.round(session.durationMs / 1000),
   });
 
-  return { session, test, passed, accuracy, coverage, recognized };
+  return { session, test, passed, accuracy, coverage: evaluation.coverage, recognized, evaluation };
 }

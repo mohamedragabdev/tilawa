@@ -24,6 +24,7 @@ import { Badge, Card, Progress, Stat } from '@/components/ui/primitives';
 import { Button } from '@/components/ui/Button';
 import { SegmentedControl } from '@/components/ui/form';
 import { AyahText } from '@/components/quran/AyahText';
+import { FeedbackLegend } from '@/components/quran/FeedbackLegend';
 import { checkSpeechEnvironment, SPEECH_ERROR_MESSAGES } from '@/infrastructure/speech';
 import { finishFreeRecitation } from '@/application/services/recitation-service';
 import { MISTAKE_LABELS } from '@/infrastructure/db/records';
@@ -401,6 +402,7 @@ export default function LivePage() {
                   <div>
                     <AyahText
                       ayah={currentAyah}
+                      {...(settings.showWordFeedback ? { feedback: capture.feedback } : {})}
                       expectedWord={
                         capture.expected?.surah === currentAyah.s &&
                         capture.expected?.ayah === currentAyah.a
@@ -414,6 +416,7 @@ export default function LivePage() {
                       <AyahText ayah={nextAyah} />
                     </div>
                   ) : null}
+                  {settings.showWordFeedback ? <FeedbackLegend /> : null}
                 </div>
               ) : (
                 <p className="py-6 text-center text-sm text-muted">
