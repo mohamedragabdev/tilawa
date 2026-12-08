@@ -1,0 +1,18 @@
+node_modules
+dist
+dist-ssr
+coverage
+*.local
+.DS_Store
+playwright-report
+test-results
+blob-report
+.vite
+*.tsbuildinfo
+
+# Engine models are downloaded by the SDK into the browser Cache API.
+# Never place model files in the repository.
+*.onnx
+models/
+
+# Generated Quran data lives in public/data/quran.json and is tracked.

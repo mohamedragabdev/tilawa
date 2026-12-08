@@ -1,0 +1,12 @@
+node_modules
+dist
+dist-ssr
+coverage
+playwright-report
+test-results
+blob-report
+.git
+.github
+.vite
+*.tsbuildinfo
+*.log

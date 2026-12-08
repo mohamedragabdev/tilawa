@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="تلاوة">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#129184"/>
+      <stop offset="0.55" stop-color="#0f766e"/>
+      <stop offset="1" stop-color="#074b46"/>
+    </linearGradient>
+    <linearGradient id="page" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#fdf8ec"/>
+      <stop offset="1" stop-color="#efe3c8"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="116" fill="url(#bg)" />
+  <g fill="none" stroke="#e0bb7a" stroke-width="9" opacity="0.62">
+    <rect x="130" y="130" width="252" height="252" rx="26" />
+    <rect x="130" y="130" width="252" height="252" rx="26" transform="rotate(45 256 256)" />
+  </g>
+  <g>
+    <path
+      d="M116 286c46-20 90-22 132-8v76c-42-14-86-12-132 8z"
+      fill="url(#page)"
+      opacity="0.97"
+    />
+    <path
+      d="M396 286c-46-20-90-22-132-8v76c42-14 86-12 132 8z"
+      fill="url(#page)"
+      opacity="0.97"
+    />
+    <path d="M248 278h16v76h-16z" fill="#c99a4e" opacity="0.9" />
+    <path
+      d="M256 228l9 19 21 3-15 15 4 21-19-10-19 10 4-21-15-15 21-3z"
+      fill="#e0bb7a"
+    />
+  </g>
+</svg>

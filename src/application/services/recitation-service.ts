@@ -1,0 +1,198 @@
+import type { AyahRef, Passage } from '@/domain/types';
+import type { QuranIndex } from '@/domain/quran';
+import { countMistakes, gradeTest, totalMistakes } from '@/domain/mistakes';
+import { todayKey } from '@/lib/date';
+import { newId } from '@/lib/id';
+import { db } from '@/infrastructure/db';
+import type {
+  EngineInfoRecord,
+  MemorizationTestRecord,
+  RecitationMistakeRecord,
+  RecitationSessionRecord,
+} from '@/infrastructure/db/records';
+import { bumpActivity } from '@/infrastructure/db/repositories/activity-repository';
+import { markAyahMemorized } from '@/infrastructure/db/repositories/hifz-repository';
+import { ensureRevisionCard } from './revision-service';
+import { refreshTrackStatus } from './hifz-service';
+
+export interface FinishRecitationInput {
+  startedAt: string;
+  durationMs: number;
+  ayahs: AyahRef[];
+  wordsRecited: number;
+  mistakes: RecitationMistakeRecord[];
+  model: EngineInfoRecord;
+  trackId: string | null;
+  planTaskId: string | null;
+}
+
+const emptyModel: EngineInfoRecord = {
+  tier: null,
+  modelVersion: null,
+  modelRelease: null,
+  backend: null,
+  sdkVersion: null,
+};
+
+export function normalizeModelInfo(info: Partial<EngineInfoRecord>): EngineInfoRecord {
+  return { ...emptyModel, ...info };
+}
+
+export function uniqueAyahs(ayahs: readonly AyahRef[]): AyahRef[] {
+  const seen = new Set<string>();
+  const result: AyahRef[] = [];
+  for (const ayah of ayahs) {
+    const key = `${ayah.surah}:${ayah.ayah}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    result.push(ayah);
+  }
+  return result;
+}
+
+export async function finishFreeRecitation(
+  input: FinishRecitationInput,
+  qi: QuranIndex,
+): Promise<RecitationSessionRecord> {
+  const now = new Date();
+  const ayahs = uniqueAyahs(input.ayahs);
+  const mistakes = input.mistakes;
+  const record: RecitationSessionRecord = {
+    id: newId(),
+    mode: 'free',
+    startedAt: input.startedAt,
+    endedAt: now.toISOString(),
+    durationMs: Math.max(0, Math.round(input.durationMs)),
+    surah: null,
+    fromAyah: null,
+    toAyah: null,
+    ayahsRecited: ayahs,
+    wordsRecited: Math.max(0, input.wordsRecited),
+    mistakes,
+    mistakeCounts: countMistakes(mistakes),
+    model: normalizeModelInfo(input.model),
+    trackId: input.trackId,
+    planTaskId: input.planTaskId,
+  };
+  void qi;
+  await db.recitationSessions.put(record);
+  await bumpActivity(todayKey(now), {
+    sessionCount: 1,
+    recitationSeconds: Math.round(record.durationMs / 1000),
+  });
+  return record;
+}
+
+export interface FinishTestInput {
+  startedAt: string;
+  durationMs: number;
+  passage: Passage;
+  ayahs: AyahRef[];
+  wordsRecited: number;
+  mistakes: RecitationMistakeRecord[];
+  model: EngineInfoRecord;
+  threshold: number;
+  trackId: string | null;
+}
+
+export interface FinishTestResult {
+  session: RecitationSessionRecord;
+  test: MemorizationTestRecord;
+  passed: boolean;
+  accuracy: number;
+  coverage: number;
+  recognized: boolean;
+}
+
+/** Coverage below this value cannot pass, even with no reported mistakes. */
+export const MINIMUM_PASS_COVERAGE = 80;
+
+export async function finishMemorizationTest(
+  input: FinishTestInput,
+  qi: QuranIndex,
+): Promise<FinishTestResult> {
+  const now = new Date();
+  const passageAyahs = qi.getPassage(input.passage);
+  const wordCount = qi.countWords(passageAyahs);
+  const ayahs = uniqueAyahs(input.ayahs);
+  const recognized = ayahs.length > 0 && input.wordsRecited > 0;
+  const coverage =
+    wordCount > 0
+      ? Math.round((Math.min(input.wordsRecited, wordCount) / wordCount) * 1000) / 10
+      : 0;
+  const graded = gradeTest({ wordCount, mistakes: input.mistakes, threshold: input.threshold });
+  const passed = recognized && coverage >= MINIMUM_PASS_COVERAGE && graded.passed;
+  const accuracy = recognized ? graded.accuracy : 0;
+  const mistakeCounts = countMistakes(input.mistakes);
+
+  const session: RecitationSessionRecord = {
+    id: newId(),
+    mode: 'memorization',
+    startedAt: input.startedAt,
+    endedAt: now.toISOString(),
+    durationMs: Math.max(0, Math.round(input.durationMs)),
+    surah: input.passage.surah,
+    fromAyah: input.passage.fromAyah,
+    toAyah: input.passage.toAyah,
+    ayahsRecited: ayahs,
+    wordsRecited: Math.max(0, input.wordsRecited),
+    mistakes: input.mistakes,
+    mistakeCounts,
+    model: normalizeModelInfo(input.model),
+    trackId: input.trackId,
+    planTaskId: null,
+  };
+
+  const test: MemorizationTestRecord = {
+    id: newId(),
+    sessionId: session.id,
+    surah: input.passage.surah,
+    fromAyah: input.passage.fromAyah,
+    toAyah: input.passage.toAyah,
+    wordCount,
+    wordsRecited: Math.max(0, input.wordsRecited),
+    coverage,
+    recognized,
+    mistakeCount: totalMistakes(mistakeCounts),
+    accuracy,
+    passed,
+    threshold: input.threshold,
+    durationMs: session.durationMs,
+    mistakes: input.mistakes,
+    createdAt: now.toISOString(),
+    trackId: input.trackId,
+  };
+
+  await db.recitationSessions.put(session);
+  await db.memorizationTests.put(test);
+
+  if (passed) {
+    const memorizedAt = now.toISOString();
+    for (const ayah of passageAyahs) {
+      await markAyahMemorized({
+        id: `${ayah.s}:${ayah.a}`,
+        surah: ayah.s,
+        ayah: ayah.a,
+        trackId: input.trackId,
+        source: 'test',
+        memorizedAt,
+      });
+    }
+    await ensureRevisionCard({
+      surah: input.passage.surah,
+      fromAyah: input.passage.fromAyah,
+      toAyah: input.passage.toAyah,
+      source: 'test',
+      sourceId: test.id,
+    });
+    if (input.trackId) await refreshTrackStatus(input.trackId);
+  }
+
+  await bumpActivity(todayKey(now), {
+    sessionCount: 1,
+    testCount: 1,
+    recitationSeconds: Math.round(session.durationMs / 1000),
+  });
+
+  return { session, test, passed, accuracy, coverage, recognized };
+}

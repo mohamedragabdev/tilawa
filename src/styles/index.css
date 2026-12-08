@@ -1,0 +1,330 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+/* ---------------------------------------------------------------------------
+   Tilawa design tokens
+   Emerald brand · warm sand surfaces · restrained gold accents
+   ------------------------------------------------------------------------- */
+:root {
+  color-scheme: light;
+  --c-canvas: #f6f2ea;
+  --c-surface: #fffdf8;
+  --c-elevated: #ffffff;
+  --c-ink: #1b2421;
+  --c-ink-soft: #3a4641;
+  --c-muted: #6a716c;
+  --c-line: #e6ded1;
+  --c-line-strong: #d5c9b7;
+  --c-brand: #0f766e;
+  --c-brand-strong: #0b5d57;
+  --c-brand-soft: #e2f1ed;
+  --c-brand-ink: #08443f;
+  --c-gold: #a97b32;
+  --c-gold-soft: #f7ecd6;
+  --c-danger: #a92f24;
+  --c-danger-soft: #fbe9e6;
+  --c-success: #1c7a52;
+  --c-success-soft: #e3f4ea;
+  --c-info: #2e5f8a;
+  --c-info-soft: #e6eff7;
+  --shadow-soft: 0 1px 2px rgba(27, 36, 33, 0.04), 0 8px 24px -16px rgba(27, 36, 33, 0.22);
+  --shadow-lift: 0 2px 4px rgba(27, 36, 33, 0.05), 0 18px 40px -22px rgba(27, 36, 33, 0.3);
+  --quran-size: 1.75rem;
+  --radius-card: 1.15rem;
+}
+
+.dark {
+  color-scheme: dark;
+  --c-canvas: #0e1412;
+  --c-surface: #151d1a;
+  --c-elevated: #1b2521;
+  --c-ink: #edf2ed;
+  --c-ink-soft: #ccd6d0;
+  --c-muted: #97a49d;
+  --c-line: #29352f;
+  --c-line-strong: #3a4a42;
+  --c-brand: #2fae9f;
+  --c-brand-strong: #5ccbbb;
+  --c-brand-soft: #12312c;
+  --c-brand-ink: #9fe8dc;
+  --c-gold: #d7b06a;
+  --c-gold-soft: #2c2519;
+  --c-danger: #ef8b7f;
+  --c-danger-soft: #3a1d1a;
+  --c-success: #6fd3a2;
+  --c-success-soft: #122c20;
+  --c-info: #8cb9df;
+  --c-info-soft: #152533;
+  --shadow-soft: 0 1px 2px rgba(0, 0, 0, 0.3), 0 8px 24px -16px rgba(0, 0, 0, 0.7);
+  --shadow-lift: 0 2px 6px rgba(0, 0, 0, 0.4), 0 20px 44px -22px rgba(0, 0, 0, 0.9);
+}
+
+@theme inline {
+  --color-canvas: var(--c-canvas);
+  --color-surface: var(--c-surface);
+  --color-elevated: var(--c-elevated);
+  --color-ink: var(--c-ink);
+  --color-ink-soft: var(--c-ink-soft);
+  --color-muted: var(--c-muted);
+  --color-line: var(--c-line);
+  --color-line-strong: var(--c-line-strong);
+  --color-brand: var(--c-brand);
+  --color-brand-strong: var(--c-brand-strong);
+  --color-brand-soft: var(--c-brand-soft);
+  --color-brand-ink: var(--c-brand-ink);
+  --color-gold: var(--c-gold);
+  --color-gold-soft: var(--c-gold-soft);
+  --color-danger: var(--c-danger);
+  --color-danger-soft: var(--c-danger-soft);
+  --color-success: var(--c-success);
+  --color-success-soft: var(--c-success-soft);
+  --color-info: var(--c-info);
+  --color-info-soft: var(--c-info-soft);
+
+  --font-sans:
+    "IBM Plex Sans Arabic", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-quran: "Amiri Quran", "Traditional Arabic", serif;
+
+  --shadow-soft: var(--shadow-soft);
+  --shadow-lift: var(--shadow-lift);
+  --radius-card: var(--radius-card);
+}
+
+@layer base {
+  html {
+    -webkit-text-size-adjust: 100%;
+    scroll-behavior: smooth;
+  }
+
+  body {
+    @apply bg-canvas text-ink font-sans antialiased;
+    min-height: 100dvh;
+    text-rendering: optimizeLegibility;
+    font-feature-settings: "kern" 1;
+  }
+
+  ::selection {
+    background: var(--c-brand-soft);
+    color: var(--c-brand-ink);
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--c-brand);
+    outline-offset: 2px;
+    border-radius: 4px;
+  }
+
+  button,
+  a,
+  input,
+  select,
+  textarea {
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  /* Slim, RTL-aware scrollbars */
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--c-line-strong) transparent;
+  }
+}
+
+@layer components {
+  .quran-text {
+    font-family: var(--font-quran);
+    font-size: var(--quran-size);
+    line-height: 2.05;
+    letter-spacing: 0;
+    word-spacing: 0.06em;
+  }
+
+  .quran-text--mushaf {
+    line-height: 2.15;
+    text-align: justify;
+    text-align-last: center;
+  }
+
+  .pattern-surface {
+    background-image: radial-gradient(
+      circle at 1px 1px,
+      color-mix(in srgb, var(--c-gold) 16%, transparent) 1px,
+      transparent 0
+    );
+    background-size: 22px 22px;
+  }
+
+  .ayah-marker {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 1.9em;
+    height: 1.9em;
+    margin-inline: 0.25em;
+    border-radius: 9999px;
+    border: 1px solid color-mix(in srgb, var(--c-gold) 55%, transparent);
+    background: var(--c-gold-soft);
+    color: var(--c-gold);
+    font-family: var(--font-sans);
+    font-size: 0.44em;
+    font-weight: 600;
+    line-height: 1;
+    vertical-align: middle;
+    padding-inline: 0.35em;
+  }
+
+  .word-span {
+    border-radius: 0.35em;
+    padding-inline: 0.04em;
+    transition:
+      background-color 160ms ease,
+      color 160ms ease;
+  }
+
+  .word-span--active {
+    background: color-mix(in srgb, var(--c-brand) 18%, transparent);
+    box-shadow: inset 0 -0.14em 0 var(--c-brand);
+  }
+
+  .word-span--expected {
+    background: var(--c-gold-soft);
+    box-shadow: inset 0 -0.14em 0 var(--c-gold);
+    color: var(--c-ink);
+  }
+
+  .word-span--error {
+    background: var(--c-danger-soft);
+    box-shadow: inset 0 -0.14em 0 var(--c-danger);
+    color: var(--c-danger);
+  }
+
+  .word-span--memorized {
+    color: var(--c-muted);
+  }
+
+  .skeleton {
+    @apply animate-pulse rounded-md bg-line;
+  }
+
+  .hairline {
+    box-shadow: inset 0 -1px 0 var(--c-line);
+  }
+}
+
+@layer utilities {
+  .safe-bottom {
+    padding-bottom: max(0.75rem, env(safe-area-inset-bottom));
+  }
+
+  .safe-top {
+    padding-top: max(0.5rem, env(safe-area-inset-top));
+  }
+
+  .no-scrollbar::-webkit-scrollbar {
+    display: none;
+  }
+
+  .no-scrollbar {
+    -ms-overflow-style: none;
+    scrollbar-width: none;
+  }
+
+  .text-balance {
+    text-wrap: balance;
+  }
+
+  .glow-brand {
+    box-shadow:
+      0 0 0 1px color-mix(in srgb, var(--c-brand) 32%, transparent),
+      0 10px 30px -18px color-mix(in srgb, var(--c-brand) 70%, transparent);
+  }
+}
+
+/* Boot splash (visible before React mounts) */
+.boot-splash {
+  min-height: 100dvh;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 1rem;
+  background: #f6f2ea;
+  color: #0f766e;
+  font-family: "IBM Plex Sans Arabic", sans-serif;
+  font-size: 1.25rem;
+  letter-spacing: 0.08em;
+}
+
+.boot-splash__mark {
+  width: 64px;
+  height: 64px;
+  border-radius: 20px;
+  background:
+    radial-gradient(circle at 50% 42%, #f7ecd6 0 18%, transparent 19%),
+    conic-gradient(from 22.5deg, #0f766e, #0b5d57, #0f766e);
+  box-shadow: 0 12px 30px -16px rgba(11, 93, 87, 0.8);
+  animation: boot-pulse 1.6s ease-in-out infinite;
+}
+
+@keyframes boot-pulse {
+  0%,
+  100% {
+    transform: scale(1);
+    opacity: 1;
+  }
+  50% {
+    transform: scale(0.94);
+    opacity: 0.75;
+  }
+}
+
+@keyframes rise-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-rise {
+  animation: rise-in 320ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes sound-wave {
+  0%,
+  100% {
+    transform: scaleY(0.35);
+  }
+  50% {
+    transform: scaleY(1);
+  }
+}
+
+.sound-bar {
+  animation: sound-wave 900ms ease-in-out infinite;
+  transform-origin: center;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+.reduce-motion *,
+.reduce-motion *::before,
+.reduce-motion *::after {
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.01ms !important;
+  scroll-behavior: auto !important;
+}
