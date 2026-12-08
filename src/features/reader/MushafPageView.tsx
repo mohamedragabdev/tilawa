@@ -1,9 +1,8 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { Bookmark, ChevronLeft, ChevronRight, Loader2, RefreshCw } from 'lucide-react';
 import { useQuran } from '@/app/providers/quran-context';
-import { useSettingsStore } from '@/application/stores/settings-store';
 import { Button } from '@/components/ui/Button';
 import { toArabicDigits } from '@/domain/quran/arabic';
 import {
@@ -41,11 +40,11 @@ export function MushafPageView({ page }: { page: number }) {
   const qi = useQuran();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
-  const settings = useSettingsStore((state) => state.settings);
   const [layout, setLayout] = useState<MushafPageLayout | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [direction, setDirection] = useState<TurnDirection | null>(() => readDirection());
   const touchStart = useRef<number | null>(null);
+  const linesRef = useRef<HTMLDivElement | null>(null);
   const bookmarks = useLiveQuery(() => listBookmarks(), []);
   const bookmarkedKeys = useMemo(
     () => new Set((bookmarks ?? []).map((bookmark) => `${bookmark.surah}:${bookmark.ayah}`)),
@@ -90,6 +89,7 @@ export function MushafPageView({ page }: { page: number }) {
     if (!layout) return null;
     const surahs = new Set<number>();
     for (const run of layout.lines.flat()) surahs.add(run[0]);
+    for (const special of Object.values(layout.specials)) surahs.add(special.surah);
     const first = layout.lines.flat()[0];
     const ayah = first ? qi.getAyah(first[0], first[1]) : null;
     return {
@@ -110,33 +110,91 @@ export function MushafPageView({ page }: { page: number }) {
     }
   }, [layout, targetAyah]);
 
-  const renderEntry = (run: MushafLineEntry) => {
-    const [surah, ayahNumber, fromWord, toWord] = run;
-    const ayah = qi.getAyah(surah, ayahNumber);
-    if (!ayah) return null;
-    const words = ayah.w.slice(fromWord - 1, toWord);
-    const bookmarked = bookmarkedKeys.has(`${surah}:${ayahNumber}`);
-    return (
-      <span
-        key={`${surah}:${ayahNumber}:${fromWord}`}
-        className={cn('mushaf-ayah', bookmarked && 'mushaf-ayah--bookmarked')}
-        id={fromWord === 1 ? `mushaf-ayah-${surah}-${ayahNumber}` : undefined}
-        data-ayah={`${surah}:${ayahNumber}`}
-        data-bookmarked={bookmarked ? 'true' : undefined}
-      >
-        {bookmarked && toWord === ayah.w.length ? (
-          <Bookmark className="mushaf-bookmark" aria-label="آية محفوظة في العلامات" role="img" />
-        ) : null}
-        {words.map((word, index) => (
-          <span key={index}>{word} </span>
-        ))}
-        {toWord === ayah.w.length ? (
-          <span className="ayah-marker" aria-label={`الآية ${ayahNumber}`}>
-            {toArabicDigits(ayahNumber)}
-          </span>
-        ) : null}{' '}
-      </span>
-    );
+  /**
+   * A printed mushaf justifies nearly every line, but the final line of a surah
+   * is centred. The break data does not label those lines, so they are detected
+   * from the rendered width: a line whose fragments cover less than ~62% of the
+   * column would otherwise be stretched into visibly wrong gaps. This only
+   * changes spacing, never the font size or the line breaks.
+   */
+  useEffect(() => {
+    if (!layout) return;
+    let frame = 0;
+    const fit = () => {
+      const container = linesRef.current;
+      if (!container) return;
+      for (const line of Array.from(container.querySelectorAll('.mushaf-line--words'))) {
+        if (!(line instanceof HTMLElement)) continue;
+        const available = line.clientWidth;
+        if (available <= 0) continue;
+        let natural = 0;
+        for (const child of Array.from(line.children)) {
+          if (child instanceof HTMLElement) natural += child.getBoundingClientRect().width;
+        }
+        line.classList.toggle(
+          'mushaf-line--centered',
+          natural > 0 && natural / available < 0.62,
+        );
+      }
+    };
+    const schedule = () => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(fit);
+    };
+    schedule();
+    window.addEventListener('resize', schedule);
+    void document.fonts.ready.then(schedule);
+    return () => {
+      cancelAnimationFrame(frame);
+      window.removeEventListener('resize', schedule);
+    };
+  }, [layout, page]);
+
+  /**
+   * Flattens the verified run list into ayah fragments. Each fragment keeps its
+   * words and its ayah rosette together, so justification distributes space
+   * between ayahs (as on a printed page) instead of tearing the rosette away
+   * from the word it belongs to. The line break comes from
+   * `mushaf-layout.json`, never from CSS wrapping.
+   */
+  const renderLineFragments = (line: MushafLineEntry[]): ReactNode[] => {
+    const nodes: ReactNode[] = [];
+    for (const run of line) {
+      const [surah, ayahNumber, fromWord, toWord] = run;
+      const ayah = qi.getAyah(surah, ayahNumber);
+      if (!ayah) continue;
+      const words = ayah.w.slice(fromWord - 1, toWord);
+      const bookmarked = bookmarkedKeys.has(`${surah}:${ayahNumber}`);
+      const endsAyah = toWord === ayah.w.length;
+      nodes.push(
+        <span
+          key={`${surah}:${ayahNumber}:${fromWord}`}
+          className={cn('mushaf-fragment', bookmarked && 'mushaf-fragment--bookmarked')}
+          id={fromWord === 1 ? `mushaf-ayah-${surah}-${ayahNumber}` : undefined}
+          data-ayah={`${surah}:${ayahNumber}`}
+          data-bookmarked={bookmarked ? 'true' : undefined}
+        >
+          {words.map((word, index) => (
+            <span key={index} className="mushaf-word">
+              {word}
+            </span>
+          ))}
+          {endsAyah && bookmarked ? (
+            <Bookmark
+              className="mushaf-bookmark"
+              aria-label="آية محفوظة في العلامات"
+              role="img"
+            />
+          ) : null}
+          {endsAyah ? (
+            <span className="ayah-marker" aria-label={`الآية ${ayahNumber}`}>
+              {toArabicDigits(ayahNumber)}
+            </span>
+          ) : null}
+        </span>,
+      );
+    }
+    return nodes;
   };
 
   if (error) {
@@ -165,7 +223,7 @@ export function MushafPageView({ page }: { page: number }) {
   ).length;
 
   return (
-    <div className="mx-auto max-w-3xl">
+    <div className="mx-auto w-full max-w-2xl">
       <div className="mb-3 flex items-center justify-between gap-2">
         <Button
           variant="secondary"
@@ -200,7 +258,7 @@ export function MushafPageView({ page }: { page: number }) {
 
       <div
         className={cn(
-          'mushaf-frame pattern-surface relative select-none rounded-2xl border-2 border-gold/40 bg-surface px-4 py-4 shadow-soft sm:px-8 sm:py-6',
+          'mushaf-frame relative select-none',
           direction && `mushaf-turn mushaf-turn--${direction}`,
         )}
         dir="rtl"
@@ -218,58 +276,76 @@ export function MushafPageView({ page }: { page: number }) {
           else go(page - 1);
         }}
       >
-        <div className="mb-2 flex items-center justify-between border-b border-gold/25 pb-2 text-[0.65rem] text-muted">
-          <span>الجزء {toArabicDigits(meta?.juz ?? 1)}</span>
-          <span className="truncate text-center">
-            {(meta?.surahs ?? []).map((id) => qi.getSurahName(id)).join(' · ')}
-          </span>
-          <span>الحزب {toArabicDigits(meta?.hizb ?? 1)}</span>
-        </div>
+        <div className="mushaf-page">
+          <div className="mushaf-page__frame">
+            <div className="mushaf-page__header">
+              <span>الجزء {toArabicDigits(meta?.juz ?? 1)}</span>
+              <span className="mushaf-page__surahs">
+                {(meta?.surahs ?? []).map((id) => qi.getSurahName(id)).join(' · ')}
+              </span>
+              <span>الحزب {toArabicDigits(meta?.hizb ?? 1)}</span>
+            </div>
 
-        <div
-          className="mushaf-lines quran-text quran-text--mushaf"
-          style={{
-            fontSize: `calc(var(--quran-size) * ${settings.quranFontSize > 34 ? 0.7 : 0.78})`,
-          }}
-        >
-          {layout.lines.map((line, index) => {
-            const special = layout.specials[index + 1];
-            if (!special && line.length === 0) {
-              return <p key={index} className="mushaf-line mushaf-line--empty" aria-hidden />;
-            }
-            return (
-              <p key={index} className="mushaf-line">
-                {special?.kind === 'surah' ? (
-                  <span
-                    className="mushaf-surah-band"
-                    aria-label={`سورة ${qi.getSurahName(special.surah)}`}
-                  >
-                    <span className="mushaf-surah-band__text">
-                      سورة {qi.getSurahName(special.surah)}
-                    </span>
-                  </span>
-                ) : null}
-                {special?.kind === 'basmalah' ? (
-                  <span className="mushaf-basmalah" aria-label="البسملة">
-                    {basmalah}
-                  </span>
-                ) : null}
-                {line.map(renderEntry)}
-              </p>
-            );
-          })}
-        </div>
+            <div ref={linesRef} className="mushaf-lines quran-text quran-text--mushaf">
+              {layout.lines.map((line, index) => {
+                const special = layout.specials[index + 1];
+                if (special?.kind === 'surah') {
+                  const name = qi.getSurahName(special.surah);
+                  return (
+                    <div
+                      key={index}
+                      className="mushaf-line mushaf-line--special"
+                      role="separator"
+                      aria-label={`سورة ${name}`}
+                    >
+                      <span className="mushaf-surah-band">
+                        <span className="mushaf-surah-band__ornament" aria-hidden>
+                          ۞
+                        </span>
+                        <span className="mushaf-surah-band__text">سورة {name}</span>
+                        <span className="mushaf-surah-band__ornament" aria-hidden>
+                          ۞
+                        </span>
+                      </span>
+                    </div>
+                  );
+                }
+                if (special?.kind === 'basmalah') {
+                  return (
+                    <div key={index} className="mushaf-line mushaf-line--special">
+                      <span className="mushaf-basmalah" aria-label="البسملة">
+                        {basmalah}
+                      </span>
+                    </div>
+                  );
+                }
+                if (line.length === 0) {
+                  return <div key={index} className="mushaf-line mushaf-line--empty" aria-hidden />;
+                }
+                return (
+                  <div key={index} className="mushaf-line mushaf-line--words">
+                    {renderLineFragments(line)}
+                  </div>
+                );
+              })}
+            </div>
 
-        <div className="mt-3 flex items-center justify-center gap-2 text-[0.65rem] text-muted">
-          <span className="h-px w-10 bg-gold/40" aria-hidden />
-          {toArabicDigits(page)}
-          <span className="h-px w-10 bg-gold/40" aria-hidden />
+            <div className="mushaf-page__footer">
+              <span className="mushaf-page__ornament" aria-hidden>
+                ۞
+              </span>
+              <span className="mushaf-page__number">{toArabicDigits(page)}</span>
+              <span className="mushaf-page__ornament" aria-hidden>
+                ۞
+              </span>
+            </div>
+          </div>
         </div>
       </div>
 
       <p className="mt-3 text-center text-[0.65rem] leading-5 text-muted">
-        تخطيط ١٥ سطرًا للصفحة مشتق من بيانات Quran.com (mushaf=4). نص القرآن من مجموعة تلاوة
-        المرجعية. استخدم أسهم لوحة المفاتيح أو اسحب الصفحة للتقليب.
+        تخطيط ١٥ سطرًا للصفحة مشتق من بيانات Quran.com (mushaf=4). نص القرآن من مجموعة تلاوة المرجعية
+        وخط عثماني بخط أميري قرآن. استخدم أسهم لوحة المفاتيح أو اسحب الصفحة للتقليب.
       </p>
     </div>
   );

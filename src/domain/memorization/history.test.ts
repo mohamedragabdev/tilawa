@@ -29,6 +29,8 @@ function test(overrides: Partial<MemorizationTestRecord>): MemorizationTestRecor
     unsupported: 0,
     hardFail: false,
     scoringVersion: 2,
+    extra: 0,
+    evaluatedWords: [],
     ...overrides,
   };
 }

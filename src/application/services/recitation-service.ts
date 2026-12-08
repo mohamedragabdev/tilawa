@@ -3,14 +3,18 @@ import type { QuranIndex } from '@/domain/quran';
 import { countMistakes, totalMistakes } from '@/domain/mistakes';
 import {
   evaluateMemorizationTest,
+  MEMORIZATION_SCORING_VERSION,
   MINIMUM_PASS_COVERAGE,
+  type EvaluationAlignment,
   type MemorizationEvaluation,
 } from '@/domain/memorization/evaluation';
+import type { RecitationAlignment } from '@/domain/recitation/alignment';
 import { todayKey } from '@/lib/date';
 import { newId } from '@/lib/id';
 import { db } from '@/infrastructure/db';
 import type {
   EngineInfoRecord,
+  EvaluatedWordRecord,
   MemorizationTestRecord,
   RecitationMistakeRecord,
   RecitationSessionRecord,
@@ -100,6 +104,42 @@ export interface FinishTestInput {
   trackId: string | null;
   /** Repeats reported by the engine; informational, never a penalty by itself. */
   repeated?: number;
+  /**
+   * Deterministic per-word alignment produced when the attempt ended. When
+   * present it is authoritative: counts, coverage and the stored word snapshot
+   * all come from it.
+   */
+  alignment?: RecitationAlignment | null;
+}
+
+function toEvaluationAlignment(alignment: RecitationAlignment): EvaluationAlignment {
+  return {
+    expectedCount: alignment.expectedCount,
+    correct: alignment.correct,
+    incorrect: alignment.incorrect,
+    missing: alignment.missing,
+    uncertain: alignment.uncertain,
+    pending: alignment.pending,
+    extra: alignment.extra,
+    unsupported: alignment.unsupported,
+    reached: alignment.reached,
+    repeated: alignment.repeated,
+    accuracy: alignment.accuracy,
+    coverage: alignment.coverage,
+  };
+}
+
+function toEvaluatedWords(alignment: RecitationAlignment): EvaluatedWordRecord[] {
+  return alignment.words.map((word) => ({
+    surah: word.ref.surah,
+    ayah: word.ref.ayah,
+    word: word.ref.word,
+    state: word.state,
+    reason: word.reason,
+    confidence: word.confidence,
+    verified: word.verified,
+    heard: word.heard,
+  }));
 }
 
 export interface FinishTestResult {
@@ -121,16 +161,23 @@ export async function finishMemorizationTest(
 ): Promise<FinishTestResult> {
   const now = new Date();
   const passageAyahs = qi.getPassage(input.passage);
-  const wordCount = qi.countWords(passageAyahs);
+  const alignment = input.alignment ?? null;
+  const wordCount = alignment ? alignment.expectedCount : qi.countWords(passageAyahs);
+  const wordsRecited = alignment
+    ? alignment.reached
+    : Math.max(0, Math.min(input.wordsRecited, wordCount));
   const ayahs = uniqueAyahs(input.ayahs);
-  const recognized = ayahs.length > 0 && input.wordsRecited > 0;
+  const recognized = alignment
+    ? ayahs.length > 0 && alignment.heard > 0
+    : ayahs.length > 0 && input.wordsRecited > 0;
   const evaluation = evaluateMemorizationTest({
     wordCount,
-    wordsRecited: input.wordsRecited,
+    wordsRecited,
     recognized,
     threshold: input.threshold,
     mistakes: input.mistakes,
-    repeated: input.repeated ?? 0,
+    repeated: alignment?.repeated ?? input.repeated ?? 0,
+    ...(alignment ? { alignment: toEvaluationAlignment(alignment) } : {}),
   });
   const passed = evaluation.passed;
   const accuracy = recognized ? evaluation.accuracy : 0;
@@ -146,7 +193,7 @@ export async function finishMemorizationTest(
     fromAyah: input.passage.fromAyah,
     toAyah: input.passage.toAyah,
     ayahsRecited: ayahs,
-    wordsRecited: Math.max(0, input.wordsRecited),
+    wordsRecited,
     mistakes: input.mistakes,
     mistakeCounts,
     model: normalizeModelInfo(input.model),
@@ -161,7 +208,7 @@ export async function finishMemorizationTest(
     fromAyah: input.passage.fromAyah,
     toAyah: input.passage.toAyah,
     wordCount,
-    wordsRecited: Math.max(0, input.wordsRecited),
+    wordsRecited,
     coverage: evaluation.coverage,
     recognized,
     mistakeCount: totalMistakes(mistakeCounts),
@@ -179,7 +226,9 @@ export async function finishMemorizationTest(
     uncertain: evaluation.uncertain,
     unsupported: evaluation.unsupported,
     hardFail: evaluation.hardFail,
-    scoringVersion: 2,
+    scoringVersion: MEMORIZATION_SCORING_VERSION,
+    extra: evaluation.extra,
+    evaluatedWords: alignment ? toEvaluatedWords(alignment) : [],
   };
 
   await db.recitationSessions.put(session);

@@ -38,7 +38,7 @@ import {
   MINIMUM_PASS_COVERAGE,
 } from '@/application/services/recitation-service';
 import { listAllTests } from '@/infrastructure/db/repositories/sessions-repository';
-import { MISTAKE_LABELS } from '@/infrastructure/db/records';
+import { MISTAKE_LABELS, type MemorizationTestRecord } from '@/infrastructure/db/records';
 import {
   EMPTY_TEST_FILTER,
   filterTests,
@@ -46,6 +46,7 @@ import {
   type TestOutcomeFilter,
 } from '@/domain/memorization/history';
 import type { MemorizationEvaluation } from '@/domain/memorization/evaluation';
+import type { WordFeedback } from '@/domain/pronunciation';
 import { formatDateTime, formatDuration } from '@/lib/date';
 import { toArabicDigits } from '@/domain/quran/arabic';
 import { cn } from '@/lib/cn';
@@ -78,6 +79,7 @@ export default function TestPage() {
   const player = useAudioPlayerStore();
   const environment = useMemo(() => checkSpeechEnvironment(), []);
   const [result, setResult] = useState<TestResultView | null>(null);
+  const [historyDetail, setHistoryDetail] = useState<MemorizationTestRecord | null>(null);
   const autoLoaded = useRef(false);
 
   const [surah, setSurah] = useState(() => {
@@ -137,6 +139,34 @@ export default function TestPage() {
     [filteredHistory, historyPage],
   );
 
+  // Historical highlighting is replayed from the stored per-word snapshot. It is
+  // never recomputed, so a later scoring change cannot rewrite an old attempt.
+  const historyDetailView = useMemo(() => {
+    if (!historyDetail) return null;
+    const detailPassage: Passage = {
+      surah: historyDetail.surah,
+      fromAyah: historyDetail.fromAyah,
+      toAyah: historyDetail.toAyah,
+    };
+    const feedback = new Map<string, WordFeedback>();
+    for (const word of historyDetail.evaluatedWords ?? []) {
+      if (word.state === 'pending') continue;
+      feedback.set(`${word.surah}:${word.ayah}:${word.word}`, {
+        state: word.state,
+        reason: word.reason,
+        confidence: word.confidence,
+        verified: word.verified,
+        source: 'engine',
+      });
+    }
+    return {
+      test: historyDetail,
+      passage: detailPassage,
+      ayahs: qi.getPassage(detailPassage),
+      feedback,
+    };
+  }, [historyDetail, qi]);
+
   const savedRef = useRef<string | null>(null);
   useEffect(() => {
     const summary = capture.summary;
@@ -156,6 +186,7 @@ export default function TestPage() {
         model: summary.model,
         threshold: settings.passThreshold,
         trackId: null,
+        alignment: summary.alignment,
       },
       qi,
     )
@@ -676,6 +707,65 @@ export default function TestPage() {
               </div>
             </Card>
           ) : null}
+
+          {historyDetailView ? (
+            <Card className="p-5" aria-label="تفاصيل اختبار محفوظ">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <p className="text-sm font-semibold text-ink">
+                    {qi.getSurahName(historyDetailView.test.surah)} ·{' '}
+                    {toArabicDigits(historyDetailView.test.fromAyah)}–
+                    {toArabicDigits(historyDetailView.test.toAyah)}
+                  </p>
+                  <p className="mt-0.5 text-xs text-muted">
+                    نتيجة محفوظة كما حُسبت في نسخة التقييم{' '}
+                    {toArabicDigits(historyDetailView.test.scoringVersion)} ·{' '}
+                    {formatDateTime(historyDetailView.test.createdAt)}
+                  </p>
+                </div>
+                <Button size="sm" variant="ghost" onClick={() => setHistoryDetail(null)}>
+                  إغلاق
+                </Button>
+              </div>
+              <div className="mt-3 grid grid-cols-2 gap-3 rounded-xl border border-line bg-canvas p-3 text-xs sm:grid-cols-4">
+                <div>
+                  <p className="text-muted">الدقة</p>
+                  <p className="font-semibold text-ink">
+                    {toArabicDigits(historyDetailView.test.accuracy)}٪
+                  </p>
+                </div>
+                <div>
+                  <p className="text-muted">صحيحة</p>
+                  <p className="font-semibold text-success">
+                    {toArabicDigits(historyDetailView.test.correct)}
+                  </p>
+                </div>
+                <div>
+                  <p className="text-muted">خاطئة</p>
+                  <p className="font-semibold text-danger">
+                    {toArabicDigits(historyDetailView.test.incorrect)}
+                  </p>
+                </div>
+                <div>
+                  <p className="text-muted">مفقودة</p>
+                  <p className="font-semibold text-danger">
+                    {toArabicDigits(historyDetailView.test.missing)}
+                  </p>
+                </div>
+              </div>
+              <div className="mt-3 max-h-72 space-y-1 overflow-y-auto">
+                {historyDetailView.ayahs.map((ayah) => (
+                  <AyahText
+                    key={`${ayah.s}:${ayah.a}`}
+                    ayah={ayah}
+                    className="text-[1.1rem] leading-9"
+                    feedback={historyDetailView.feedback}
+                  />
+                ))}
+              </div>
+              <FeedbackLegend className="mt-3" />
+            </Card>
+          ) : null}
         </div>
 
         <div className="space-y-4">
@@ -785,12 +875,23 @@ export default function TestPage() {
                             </div>
                           );
                         })()}
-                        <Link
-                          to={`/read/surah/${test.surah}?ayah=${test.fromAyah}`}
-                          className="mt-2 inline-flex items-center gap-1 text-[0.7rem] font-medium text-brand"
-                        >
-                          <Search className="size-3" /> فتح الآيات
-                        </Link>
+                        <div className="mt-2 flex flex-wrap items-center gap-3">
+                          {(test.evaluatedWords?.length ?? 0) > 0 ? (
+                            <button
+                              type="button"
+                              onClick={() => setHistoryDetail(test)}
+                              className="inline-flex items-center gap-1 text-[0.7rem] font-medium text-brand"
+                            >
+                              <Eye className="size-3" /> عرض الكلمات
+                            </button>
+                          ) : null}
+                          <Link
+                            to={`/read/surah/${test.surah}?ayah=${test.fromAyah}`}
+                            className="inline-flex items-center gap-1 text-[0.7rem] font-medium text-brand"
+                          >
+                            <Search className="size-3" /> فتح الآيات
+                          </Link>
+                        </div>
                       </li>
                     ))}
                   </ul>

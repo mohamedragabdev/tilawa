@@ -117,6 +117,32 @@ export const recitationSessionSchema = z.object({
 });
 export type RecitationSessionRecord = z.infer<typeof recitationSessionSchema>;
 
+export const wordFeedbackStateSchema = z.enum([
+  'pending',
+  'correct',
+  'word_error',
+  'diacritic_error',
+  'missing',
+  'uncertain',
+]);
+
+/**
+ * One expected word and the verdict the original attempt produced. Storing the
+ * snapshot (rather than recomputing from a later scoring version) is what lets
+ * history replay the attempt exactly as it was evaluated.
+ */
+export const evaluatedWordSchema = z.object({
+  surah: surahNumber,
+  ayah: ayahNumber,
+  word: z.number().int().min(1),
+  state: wordFeedbackStateSchema,
+  reason: z.string().default(''),
+  confidence: z.number().min(0).max(1).nullable().default(null),
+  verified: z.boolean().default(false),
+  heard: z.boolean().default(false),
+});
+export type EvaluatedWordRecord = z.infer<typeof evaluatedWordSchema>;
+
 export const memorizationTestSchema = z.object({
   id: z.string().min(1),
   sessionId: z.string().min(1),
@@ -144,6 +170,9 @@ export const memorizationTestSchema = z.object({
   unsupported: nonNegativeInt.default(0),
   hardFail: z.boolean().default(false),
   scoringVersion: z.number().int().min(1).default(1),
+  // Added with scoring version 3. Optional so v1/v2 records and backups stay valid.
+  extra: nonNegativeInt.optional().default(0),
+  evaluatedWords: z.array(evaluatedWordSchema).optional().default([]),
 });
 export type MemorizationTestRecord = z.infer<typeof memorizationTestSchema>;
 

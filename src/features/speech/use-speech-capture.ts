@@ -14,7 +14,6 @@ import {
   type SpeechEvent,
   type SpeechMistakeInfo,
   type SpeechSessionPort,
-  type SpeechSpan,
   type SpeechWordRef,
 } from '@/infrastructure/speech';
 import { isSpeechDebugEnabled, speechDebug, speechDebugError } from '@/infrastructure/speech/debug';
@@ -25,6 +24,16 @@ import {
   type EngineObservation,
   type WordFeedback,
 } from '@/domain/pronunciation';
+import {
+  alignRecitation,
+  countRepeats,
+  type AlignmentMistake,
+  type AlignmentObservation,
+  type ExpectedWord,
+  type RecitationAlignment,
+} from '@/domain/recitation/alignment';
+
+type PositionSpeechEvent = Extract<SpeechEvent, { type: 'position' }>;
 
 export type CaptureStatus = 'idle' | 'starting' | 'active' | 'stopping' | 'finished' | 'error';
 
@@ -51,6 +60,11 @@ export interface CaptureSummary {
   repeated: number;
   mistakes: RecitationMistakeRecord[];
   model: EngineInfoRecord;
+  /**
+   * Final deterministic word alignment for a memorization passage. `null` for
+   * free recitation, where there is no declared expected passage to align to.
+   */
+  alignment: RecitationAlignment | null;
 }
 
 const EMPTY_MODEL: EngineInfoRecord = {
@@ -76,6 +90,21 @@ function toMistakeRecord(mistake: SpeechMistakeInfo): RecitationMistakeRecord | 
     confidence: mistake.confidence,
     atMs: mistake.timeMs,
   };
+}
+
+function toAlignmentMistakes(records: readonly RecitationMistakeRecord[]): AlignmentMistake[] {
+  const result: AlignmentMistake[] = [];
+  for (const record of records) {
+    if (record.state === 'suspected') continue;
+    result.push({
+      id: record.id,
+      word: { surah: record.surah, ayah: record.ayah, word: record.word },
+      errorClass: record.errorClass,
+      state: record.state,
+      confidence: record.confidence,
+    });
+  }
+  return result;
 }
 
 function releasePrepared(prepared: unknown): void {
@@ -114,6 +143,13 @@ export interface UseSpeechCaptureResult {
 /**
  * Bridges the Tilawa engine to React. Only engine events populate state —
  * nothing is synthesized when the model hears nothing.
+ *
+ * Feedback is not painted from a position event's `span`. The span covers every
+ * word of the tracker's current run, including words the reciter skipped. The
+ * only trustworthy position is `observed[0].word`, the single most recently
+ * matched word, so the hook collects those in arrival order and hands them to
+ * `alignRecitation`, which infers gaps, applies checker verdicts and counts each
+ * expected word exactly once.
  */
 export function useSpeechCapture(): UseSpeechCaptureResult {
   const qi = useQuran();
@@ -142,15 +178,19 @@ export function useSpeechCapture(): UseSpeechCaptureResult {
   const unsubscribeRef = useRef<(() => void) | null>(null);
   const startedAtRef = useRef<string | null>(null);
   const startedMsRef = useRef(0);
-  const wordsRef = useRef<Set<string>>(new Set());
-  const ayahsRef = useRef<Map<string, AyahRef>>(new Map());
-  const mistakesRef = useRef<Map<string, RecitationMistakeRecord>>(new Map());
+  const modeRef = useRef<'free' | 'memorization'>('free');
+  /** Every expected word of the declared memorization passage, in order. */
+  const expectedWordsRef = useRef<ExpectedWord[]>([]);
+  /** Single-word observations in arrival order, used by the aligner. */
+  const alignmentObservationsRef = useRef<AlignmentObservation[]>([]);
+  /** Best observation per word, kept for the free-recitation analyzer. */
   const observationsRef = useRef<Map<string, EngineObservation>>(new Map());
   const signalsRef = useRef<Map<string, EngineMistakeSignal>>(new Map());
+  const mistakesRef = useRef<Map<string, RecitationMistakeRecord>>(new Map());
+  /** Distinct words the tracker locked on, used for free-recitation coverage. */
+  const heardRef = useRef<Map<string, SpeechWordRef>>(new Map());
+  const alignmentRef = useRef<RecitationAlignment | null>(null);
   const minConfidenceRef = useRef(0.6);
-  const repeatedRef = useRef(0);
-  const lastObservedRef = useRef<{ key: string; index: number } | null>(null);
-  const maxObservedIndexRef = useRef(-1);
   const stopPromiseRef = useRef<Promise<CaptureSummary | null> | null>(null);
   const cancelStartRef = useRef(false);
   const signalRef = useRef(false);
@@ -163,66 +203,104 @@ export function useSpeechCapture(): UseSpeechCaptureResult {
     setStatus(next);
   }, []);
 
-  const addSpan = useCallback(
-    (span: SpeechSpan) => {
-      try {
-        const startIndex = qi.getGlobalIndex(span.start.surah, span.start.ayah);
-        const endIndex = qi.getGlobalIndex(span.end.surah, span.end.ayah);
-        if (endIndex < startIndex || endIndex - startIndex > 30) return;
-        for (let index = startIndex; index <= endIndex; index += 1) {
-          const ayah = qi.getAyahAtGlobal(index);
-          if (!ayah) continue;
-          const fromWord = index === startIndex ? span.start.word : 1;
-          const toWord = index === endIndex ? span.end.word : ayah.w.length;
-          for (let word = fromWord; word <= toWord; word += 1) {
-            wordsRef.current.add(`${ayah.s}:${ayah.a}:${word}`);
-          }
-          ayahsRef.current.set(`${ayah.s}:${ayah.a}`, { surah: ayah.s, ayah: ayah.a });
-        }
-        setWordsRecited(wordsRef.current.size);
-        setAyahs(
-          Array.from(ayahsRef.current.values()).sort(
-            (a, b) => qi.getGlobalIndex(a.surah, a.ayah) - qi.getGlobalIndex(b.surah, b.ayah),
-          ),
-        );
-      } catch {
-        // A reference outside the verified dataset is ignored rather than displayed.
-      }
-    },
+  const sortAyahs = useCallback(
+    (list: readonly AyahRef[]): AyahRef[] =>
+      list
+        .slice()
+        .sort((a, b) => qi.getGlobalIndex(a.surah, a.ayah) - qi.getGlobalIndex(b.surah, b.ayah)),
     [qi],
   );
 
+  const computeAlignment = useCallback(
+    (records: readonly RecitationMistakeRecord[]): RecitationAlignment | null => {
+      if (modeRef.current !== 'memorization' || expectedWordsRef.current.length === 0) return null;
+      return alignRecitation({
+        expected: expectedWordsRef.current,
+        observations: alignmentObservationsRef.current,
+        mistakes: toAlignmentMistakes(records),
+        minConfidence: minConfidenceRef.current,
+      });
+    },
+    [],
+  );
+
   const refreshFeedback = useCallback(() => {
+    const alignment = computeAlignment(Array.from(mistakesRef.current.values()));
+    alignmentRef.current = alignment;
+
+    if (alignment) {
+      setFeedback(alignment.feedback);
+      setWordsRecited(alignment.reached);
+      setRepeated(alignment.repeated);
+      const nextAyahs = new Map<string, AyahRef>();
+      for (const word of alignment.words) {
+        if (word.state === 'pending') continue;
+        nextAyahs.set(`${word.ref.surah}:${word.ref.ayah}`, {
+          surah: word.ref.surah,
+          ayah: word.ref.ayah,
+        });
+      }
+      setAyahs(sortAyahs(Array.from(nextAyahs.values())));
+      return;
+    }
+
     const next = TILAWA_ENGINE_ANALYZER.analyze({
       observations: Array.from(observationsRef.current.values()),
       mistakes: Array.from(signalsRef.current.values()),
       minConfidence: minConfidenceRef.current,
     });
     setFeedback(next);
-  }, []);
+    setWordsRecited(heardRef.current.size);
+    setRepeated(countRepeats(alignmentObservationsRef.current));
+    const nextAyahs = new Map<string, AyahRef>();
+    for (const word of heardRef.current.values()) {
+      nextAyahs.set(`${word.surah}:${word.ayah}`, { surah: word.surah, ayah: word.ayah });
+    }
+    setAyahs(sortAyahs(Array.from(nextAyahs.values())));
+  }, [computeAlignment, sortAyahs]);
 
-  const expandSpan = useCallback(
-    (span: SpeechSpan): SpeechWordRef[] => {
-      const result: SpeechWordRef[] = [];
-      try {
-        const startIndex = qi.getGlobalIndex(span.start.surah, span.start.ayah);
-        const endIndex = qi.getGlobalIndex(span.end.surah, span.end.ayah);
-        if (endIndex < startIndex || endIndex - startIndex > 30) return result;
-        for (let index = startIndex; index <= endIndex; index += 1) {
-          const ayah = qi.getAyahAtGlobal(index);
-          if (!ayah) continue;
-          const fromWord = index === startIndex ? span.start.word : 1;
-          const toWord = index === endIndex ? span.end.word : ayah.w.length;
-          for (let word = fromWord; word <= toWord; word += 1) {
-            result.push({ surah: ayah.s, ayah: ayah.a, word });
-          }
-        }
-      } catch {
-        // Outside the verified reference: never fabricate feedback.
+  const recordPosition = useCallback(
+    (event: PositionSpeechEvent, best: PositionSpeechEvent['observed'][number]) => {
+      const ref = best.word;
+      const key = wordKey(ref.surah, ref.ayah, ref.word);
+      const locked = event.state === 'locked';
+
+      // Best observation per word for the free-recitation analyzer.
+      const previous = observationsRef.current.get(key);
+      if (!(previous?.tracker === 'locked' && !locked)) {
+        observationsRef.current.set(key, {
+          surah: ref.surah,
+          ayah: ref.ayah,
+          word: ref.word,
+          confidence: best.confidence,
+          tracker: event.state,
+        });
       }
-      return result;
+
+      if (locked) heardRef.current.set(key, ref);
+
+      // Keep a compact sequence for the aligner. Consecutive reports of the same
+      // word in the same state are merged (keeping the best confidence) so the
+      // incremental stream cannot inflate or bloat the alignment.
+      if (locked || event.state === 'ambiguous' || event.state === 'lost') {
+        const list = alignmentObservationsRef.current;
+        const last = list.at(-1);
+        const sameWord =
+          last &&
+          last.word.surah === ref.surah &&
+          last.word.ayah === ref.ayah &&
+          last.word.word === ref.word &&
+          last.tracker === event.state;
+        if (sameWord && last) {
+          if (best.confidence > last.confidence) last.confidence = best.confidence;
+        } else {
+          list.push({ word: ref, tracker: event.state, confidence: best.confidence });
+        }
+      }
+
+      refreshFeedback();
     },
-    [qi],
+    [refreshFeedback],
   );
 
   const handleEvent = useCallback(
@@ -232,53 +310,30 @@ export function useSpeechCapture(): UseSpeechCaptureResult {
         setTrackerState(event.state);
         setExpected(event.expected);
         const best = event.observed[0];
-        if (best) {
-          setLastWord(best.word);
-          const observedKey = `${best.word.surah}:${best.word.ayah}:${best.word.word}`;
-          const wasSeen = wordsRef.current.has(observedKey);
-          addSpan(best.span);
-
-          const words = expandSpan(best.span);
-          for (const word of words) {
-            const key = wordKey(word.surah, word.ayah, word.word);
-            const previous = observationsRef.current.get(key);
-            if (previous?.tracker === 'locked' && event.state !== 'locked') continue;
-            observationsRef.current.set(key, {
-              surah: word.surah,
-              ayah: word.ayah,
-              word: word.word,
-              confidence: best.confidence,
-              tracker: event.state,
+        if (!best) {
+          if (isSpeechDebugEnabled() && event.state !== lastLoggedStateRef.current) {
+            lastLoggedStateRef.current = event.state;
+            speechDebug('info', 'recognition', 'tracker state', {
+              state: event.state,
+              eventCount: positionCountRef.current,
+              best: null,
+              confidence: null,
+              expected: event.expected,
             });
           }
-
-          try {
-            const index = qi.getGlobalIndex(best.word.surah, best.word.ayah);
-            const last = lastObservedRef.current;
-            if (
-              index < maxObservedIndexRef.current &&
-              last &&
-              last.key !== observedKey &&
-              wasSeen
-            ) {
-              repeatedRef.current += 1;
-              setRepeated(repeatedRef.current);
-            }
-            maxObservedIndexRef.current = Math.max(maxObservedIndexRef.current, index);
-            lastObservedRef.current = { key: observedKey, index };
-          } catch {
-            // A reference outside the dataset never affects the repeat estimate.
-          }
-
-          refreshFeedback();
+          return;
         }
+
+        setLastWord(best.word);
+        recordPosition(event, best);
+
         if (isSpeechDebugEnabled() && event.state !== lastLoggedStateRef.current) {
           lastLoggedStateRef.current = event.state;
           speechDebug('info', 'recognition', 'tracker state', {
             state: event.state,
             eventCount: positionCountRef.current,
-            best: best?.word ?? null,
-            confidence: best ? Number(best.confidence.toFixed(3)) : null,
+            best: `${best.word.surah}:${best.word.ayah}:${best.word.word}`,
+            confidence: Number(best.confidence.toFixed(3)),
             expected: event.expected,
           });
         }
@@ -309,7 +364,7 @@ export function useSpeechCapture(): UseSpeechCaptureResult {
         }
       }
     },
-    [addSpan, expandSpan, qi, refreshFeedback],
+    [recordPosition, refreshFeedback],
   );
 
   useEffect(() => {
@@ -381,15 +436,24 @@ export function useSpeechCapture(): UseSpeechCaptureResult {
       }
 
       cancelStartRef.current = false;
-      wordsRef.current = new Set();
-      ayahsRef.current = new Map();
-      mistakesRef.current = new Map();
+      modeRef.current = options.mode;
+      expectedWordsRef.current = [];
+      if (options.mode === 'memorization' && options.passage) {
+        const expectedWords: ExpectedWord[] = [];
+        for (const ayah of qi.getPassage(options.passage)) {
+          for (let word = 1; word <= ayah.w.length; word += 1) {
+            expectedWords.push({ surah: ayah.s, ayah: ayah.a, word });
+          }
+        }
+        expectedWordsRef.current = expectedWords;
+      }
+      alignmentObservationsRef.current = [];
       observationsRef.current = new Map();
       signalsRef.current = new Map();
+      mistakesRef.current = new Map();
+      heardRef.current = new Map();
+      alignmentRef.current = null;
       minConfidenceRef.current = options.policy.minConfidence;
-      repeatedRef.current = 0;
-      lastObservedRef.current = null;
-      maxObservedIndexRef.current = -1;
       setLiveMistakes([]);
       setFeedback(new Map());
       setRepeated(0);
@@ -493,7 +557,7 @@ export function useSpeechCapture(): UseSpeechCaptureResult {
         return 'failed';
       }
     },
-    [adapter, handleEvent, updateStatus],
+    [adapter, handleEvent, qi, updateStatus],
   );
 
   const stop = useCallback(async (): Promise<CaptureSummary | null> => {
@@ -522,17 +586,72 @@ export function useSpeechCapture(): UseSpeechCaptureResult {
         .filter((mistake): mistake is RecitationMistakeRecord => mistake !== null)
         .filter((mistake) => mistake.state !== 'suspected');
 
+      // Finalise the score only now: the engine's confirmed verdicts are final,
+      // and every incremental observation that arrived before is already folded
+      // into a single state per expected word.
+      const finalAlignment = computeAlignment(finalMistakes);
+      alignmentRef.current = finalAlignment;
+
+      let finalAyahs: AyahRef[];
+      let finalWords: number;
+      let finalRepeated: number;
+
+      if (finalAlignment) {
+        setFeedback(finalAlignment.feedback);
+        finalWords = finalAlignment.reached;
+        finalRepeated = finalAlignment.repeated;
+        const map = new Map<string, AyahRef>();
+        for (const word of finalAlignment.words) {
+          if (word.state === 'pending') continue;
+          map.set(`${word.ref.surah}:${word.ref.ayah}`, {
+            surah: word.ref.surah,
+            ayah: word.ref.ayah,
+          });
+        }
+        finalAyahs = sortAyahs(Array.from(map.values()));
+      } else {
+        const finalSignals = new Map<string, EngineMistakeSignal>();
+        for (const mistake of finalMistakes) {
+          finalSignals.set(mistake.id, {
+            surah: mistake.surah,
+            ayah: mistake.ayah,
+            word: mistake.word,
+            errorClass: mistake.errorClass,
+            state: mistake.state,
+            confidence: mistake.confidence,
+          });
+        }
+        setFeedback(
+          TILAWA_ENGINE_ANALYZER.analyze({
+            observations: Array.from(observationsRef.current.values()),
+            mistakes: Array.from(finalSignals.values()),
+            minConfidence: minConfidenceRef.current,
+          }),
+        );
+        finalWords = heardRef.current.size;
+        finalRepeated = countRepeats(alignmentObservationsRef.current);
+        const map = new Map<string, AyahRef>();
+        for (const word of heardRef.current.values()) {
+          map.set(`${word.surah}:${word.ayah}`, { surah: word.surah, ayah: word.ayah });
+        }
+        finalAyahs = sortAyahs(Array.from(map.values()));
+      }
+
+      setLiveMistakes(finalMistakes);
+      setWordsRecited(finalWords);
+      setRepeated(finalRepeated);
+      setAyahs(finalAyahs);
+
       const result: CaptureSummary = {
         startedAt: startedAtRef.current ?? new Date().toISOString(),
         endedAt: new Date().toISOString(),
         durationMs: Math.max(0, Date.now() - startedMsRef.current),
-        ayahs: Array.from(ayahsRef.current.values()).sort(
-          (a, b) => qi.getGlobalIndex(a.surah, a.ayah) - qi.getGlobalIndex(b.surah, b.ayah),
-        ),
-        wordsRecited: wordsRef.current.size,
-        repeated: repeatedRef.current,
+        ayahs: finalAyahs,
+        wordsRecited: finalWords,
+        repeated: finalRepeated,
         mistakes: finalMistakes,
         model: adapter.getModelInfo() ?? EMPTY_MODEL,
+        alignment: finalAlignment,
       };
 
       unsubscribeRef.current?.();
@@ -541,7 +660,6 @@ export function useSpeechCapture(): UseSpeechCaptureResult {
       sessionRef.current = null;
       micRef.current = null;
 
-      setLiveMistakes(finalMistakes);
       setSummary(result);
       setElapsedMs(result.durationMs);
       updateStatus('finished');
@@ -554,18 +672,18 @@ export function useSpeechCapture(): UseSpeechCaptureResult {
     } finally {
       stopPromiseRef.current = null;
     }
-  }, [adapter, qi, updateStatus]);
+  }, [adapter, computeAlignment, sortAyahs, updateStatus]);
 
   const reset = useCallback(() => {
     if (statusRef.current === 'active' || statusRef.current === 'stopping') return;
-    wordsRef.current = new Set();
-    ayahsRef.current = new Map();
-    mistakesRef.current = new Map();
+    modeRef.current = 'free';
+    expectedWordsRef.current = [];
+    alignmentObservationsRef.current = [];
     observationsRef.current = new Map();
     signalsRef.current = new Map();
-    repeatedRef.current = 0;
-    lastObservedRef.current = null;
-    maxObservedIndexRef.current = -1;
+    mistakesRef.current = new Map();
+    heardRef.current = new Map();
+    alignmentRef.current = null;
     setLiveMistakes([]);
     setFeedback(new Map());
     setRepeated(0);

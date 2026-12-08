@@ -1,0 +1,26 @@
+import { chromium } from '@playwright/test';
+const browser = await chromium.launch();
+const page = await browser.newPage({ viewport: { width: 1100, height: 1300 } });
+await page.goto('http://127.0.0.1:5173/read/mushaf/578');
+await page.waitForSelector('.mushaf-word');
+await page.evaluate(() => document.fonts.ready);
+const out = await page.evaluate(async () => {
+  const word = document.querySelector('.mushaf-word');
+  const cs = getComputedStyle(word);
+  const fontCheck = document.fonts.check('22px "Amiri Quran"');
+  const loaded = [...document.fonts].map((f) => `${f.family} ${f.weight} ${f.status}`).slice(0, 10);
+  const probe = document.createElement('span');
+  probe.style.cssText = 'position:absolute;visibility:hidden;white-space:nowrap;font-family:"Amiri Quran",serif;font-size:22px;';
+  probe.textContent = word.textContent;
+  document.body.appendChild(probe);
+  const probeW = probe.getBoundingClientRect().width;
+  const spanW = word.getBoundingClientRect().width;
+  const spanFont = cs.fontSize;
+  const canvas = document.createElement('canvas').getContext('2d');
+  canvas.font = '22px "Amiri Quran"';
+  const canvasW = canvas.measureText(word.textContent).width;
+  probe.remove();
+  return { text: word.textContent, fontFamily: cs.fontFamily, fontSize: spanFont, fontCheck, loaded, probeW, spanW, canvasW };
+});
+console.log(JSON.stringify(out, null, 1));
+await browser.close();
