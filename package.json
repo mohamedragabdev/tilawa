@@ -1,7 +1,7 @@
 {
   "name": "tilawa",
   "private": true,
-  "version": "0.1.0",
+  "version": "2.5.1",
   "type": "module",
   "description": "Tilawa — an offline-first Quran reading, memorization and revision platform powered by the official Tilawa speech engine.",
   "scripts": {

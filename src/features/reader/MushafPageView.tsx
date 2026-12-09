@@ -158,10 +158,7 @@ export function MushafPageView({ page }: { page: number }) {
           const gap = Number.parseFloat(getComputedStyle(line).columnGap) || 0;
           natural += gap * (items.length - 1);
         }
-        line.classList.toggle(
-          'mushaf-line--centered',
-          natural > 0 && natural / available < 0.62,
-        );
+        line.classList.toggle('mushaf-line--centered', natural > 0 && natural / available < 0.62);
       }
     };
     const schedule = () => {
@@ -210,11 +207,7 @@ export function MushafPageView({ page }: { page: number }) {
             </span>
           ))}
           {endsAyah && bookmarked ? (
-            <Bookmark
-              className="mushaf-bookmark"
-              aria-label="آية محفوظة في العلامات"
-              role="img"
-            />
+            <Bookmark className="mushaf-bookmark" aria-label="آية محفوظة في العلامات" role="img" />
           ) : null}
           {endsAyah ? (
             <span className="ayah-marker" aria-label={`الآية ${ayahNumber}`}>
@@ -351,7 +344,9 @@ export function MushafPageView({ page }: { page: number }) {
                   );
                 }
                 if (line.length === 0) {
-                  return <div key={row.index} className="mushaf-line mushaf-line--empty" aria-hidden />;
+                  return (
+                    <div key={row.index} className="mushaf-line mushaf-line--empty" aria-hidden />
+                  );
                 }
                 return (
                   <div key={row.index} className="mushaf-line mushaf-line--words">
