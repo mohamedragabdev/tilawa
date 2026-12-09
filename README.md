@@ -402,17 +402,5 @@ Bug reports should include the browser/Android version, whether the engine was p
 - The Amiri and IBM Plex font projects, Lucide, and the maintainers of the open-source libraries listed above.
 - Every reader and memorizer whose feedback shaped the honest uncertainty states and the explicit pass/fail rules.
 
----
 
-## Known limitations
 
-- **Recognition quality is device- and environment-dependent.** The optional real-audio E2E test is opt-in (`TILAWA_E2E_SPEECH=1` plus a 16 kHz mono WAV of Al-Fātiḥah), so it is skipped in the default suite; background noise, accent, and hardware still affect accuracy. No result is fabricated when the microphone is unavailable.
-- **No diacritic or tajweed grading.** `@tilawa/core` 2.1.0 grades memorization at the word/passage level only. Yellow means engine uncertainty, not a proven diacritic error.
-- **First engine setup needs network** (~25–68 MB). Later sessions work offline.
-- **Ayah timings may drift up to ~50 ms**, and the source's server-side clip endpoint was not usable during verification; playback uses only documented timing windows.
-- **Tafsir needs network on first request**, then caches for 30 days. A source edition change requires a code update and re-verification.
-- **Android is a debug build.** No release signing, no Play Store listing, no iOS target.
-- **No cross-device sync.** Transfer is manual JSON export/restore; audio downloads are excluded.
-- **Quran data loads as a single ~1.7 MB file** at boot. Acceptable locally; splitting it is future work.
-- **External source terms can change.** Re-check the licensing ADR before broad redistribution.
-- **No public web deployment is published by this repository.** Hosting is your responsibility; HTTPS is mandatory for microphone and service worker.
