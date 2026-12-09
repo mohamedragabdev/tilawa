@@ -176,6 +176,13 @@ See [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) for hosting, cache headers, and r
 
 The Android build is a **Capacitor 7.6 wrapper around the same web bundle** — no feature code was forked. The integration lives in `mobile app/tilawa-android-capacitor.patch` (and as a full source snapshot in `tilawa-android-capacitor.zip`); the built artifact is `mobile app/tilawa-debug.apk`.
 
+### Download Tilawa for Android
+
+- **[Download from Google Drive](https://drive.google.com/file/d/1oYzFgLoHn-PADcacS2aRe9tuCpf1P2ch/view?usp=drive_link)** — an alternative download mirror.
+- **[Browse GitHub Releases](https://github.com/mohamedragabdev/tilawa/releases)** — the official source for release versions and changelogs.
+
+> **Note:** The Android APK currently provided by this repository is a debug build, not a Google Play release. Keep the Google Drive copy synchronized with the APK attached to the latest GitHub Release.
+
 | Item          | Value                                                |
 | ------------- | ---------------------------------------------------- |
 | Framework     | Capacitor 7.6.11 (Android WebView)                   |
@@ -274,7 +281,13 @@ Build and serve over HTTPS, then use the browser's **Install app** action (or th
 
 ### Android
 
-Install the debug APK from [`mobile app/tilawa-debug.apk`](mobile%20app/tilawa-debug.apk) on an Android 6.0+ device (minSdk 23), allowing installation from the file source. For a reproducible build, follow the [Android build steps](#build-the-android-app).
+Choose either download source:
+
+- **[Google Drive download](https://drive.google.com/file/d/1oYzFgLoHn-PADcacS2aRe9tuCpf1P2ch/view?usp=drive_link)** — convenient alternative for downloading the APK.
+- **[GitHub Releases](https://github.com/mohamedragabdev/tilawa/releases)** — official release page and changelog.
+- **[APK included in the repository](mobile%20app/tilawa-debug.apk)** — available when browsing or cloning the repository.
+
+Install the APK on an Android 6.0+ device (minSdk 23), allowing installation from the file source. For a reproducible build, follow the [Android build steps](#build-the-android-app).
 
 ---
 

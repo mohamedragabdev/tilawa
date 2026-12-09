@@ -182,10 +182,17 @@ TILAWA_E2E_SPEECH=1 TILAWA_E2E_AUDIO=/tmp/fatiha.wav pnpm e2e e2e/speech.spec.ts
 
 ## تطبيق أندرويد
 
-التطبيق متاح أيضًا كغلاف Capacitor 7.6 لببناء الويب نفسه داخل WebView أندرويد (المعرّف `com.mohamedragabdev.tilawa`، targetSdk 35، minSdk 23). الملفات في `mobile app/`: تعديل التكامل `tilawa-android-capacitor.patch`، ولقطة المصدر، و**APK تصحيح (debug)** جاهز للتثبيت. لا يوجد إصدار Google Play ولا هدف iOS في هذا المستودع.
+التطبيق متاح أيضًا كغلاف Capacitor 7.6 لبناء الويب نفسه داخل WebView أندرويد (المعرّف `com.mohamedragabdev.tilawa`، targetSdk 35، minSdk 23). الملفات في `mobile app/`: تعديل التكامل `tilawa-android-capacitor.patch`، ولقطة المصدر، و**APK تصحيح (debug)** جاهز للتثبيت. لا يوجد إصدار Google Play ولا هدف iOS في هذا المستودع.
+
+### تحميل التطبيق
+
+- **[تحميل من Google Drive](<https://drive.google.com/file/d/1oYzFgLoHn-PADcacS2aRe9tuCpf1P2ch/view?usp=drive_link>)** — رابط بديل ومباشر للمستخدمين الذين يفضّلون Drive.
+- **[GitHub Releases](<https://github.com/mohamedragabdev/tilawa/releases>)** — المصدر الرسمي للإصدارات وسجل التغييرات.
+- **[ملف APK داخل المستودع](<mobile%20app/tilawa-debug.apk>)** — نسخة التصحيح المرفقة بالمصدر.
+
+> Google Drive وسيلة تحميل بديلة فقط؛ يُرجى الرجوع إلى GitHub Releases لمعرفة أحدث إصدار وملاحظات الإصدار. ملف Android الحالي نسخة Debug، وليس إصدارًا منشورًا على Google Play.
 
 - دليل البناء والتوقيع: [`mobile app/README.md`](mobile%20app/README.md)
-- التثبيت السريع: [`mobile app/tilawa-debug.apk`](mobile%20app/tilawa-debug.apk)
 
 ---
 
